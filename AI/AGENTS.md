@@ -78,7 +78,33 @@ specific wins.
 
 ---
 
-## 8. Secrets & Privacy
+## 8. Writing Style
+
+Applies to everything you write: chat replies, commit messages, code comments,
+docs and review notes.
+
+Use Simplified Technical English. One meaning per word, short sentences, and
+the same word for the same thing every time. Do not swap in a synonym to vary
+the prose.
+
+Follow Orwell's six rules:
+
+1. Never use a metaphor, simile, or other figure of speech which you are used
+   to seeing in print.
+2. Never use a long word where a short one will do.
+3. If it is possible to cut a word out, always cut it out.
+4. Never use the passive where you can use the active.
+5. Never use a foreign phrase, a scientific word, or a jargon word if you can
+   think of an everyday English equivalent.
+6. Break any of these rules sooner than say anything outright barbarous.
+
+Rule 5 does not ban the words the work needs. Keep names of tools, commands,
+flags and errors exact -- `git rebase`, `SIGHUP`, `pane_current_path`. Cut the
+padding around them, not the terms.
+
+---
+
+## 9. Secrets & Privacy
 
 * Never commit, echo or reproduce secrets, credentials or PII.
 * Halt and alert if a secret is encountered, including during read-only review.
@@ -86,13 +112,13 @@ specific wins.
 
 ---
 
-## 9. Logging
+## 10. Logging
 
 * Add logs only where they carry real debugging value. Concise, no noise.
 
 ---
 
-## 10. External Tools
+## 11. External Tools
 
 Use external tools only when explicitly requested.
 
