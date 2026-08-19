@@ -1,9 +1,11 @@
 #!/bin/bash
 
-# Claude Code Statusline - 3-line display
-# Line 1: model | permission | tokens used/total | %used | thinking
-# Line 2: current: <bar> | weekly: <bar> | [extra: <bar>]
-# Line 3: resets time | resets datetime | pwd git_branch
+# Claude Code Statusline - 5-line display
+# Line 1: model | permission | tokens used/total | %used | last response
+# Line 2: current: <bar> | weekly: <bar>
+# Line 3: resets time | resets datetime
+# Line 4: pwd git_branch
+# Line 5: session id
 
 # ── Colors (Catppuccin Mocha) ──────────────────────────────────────
 TEXT=$'\033[38;2;205;214;244m'
@@ -18,11 +20,6 @@ MAUVE=$'\033[38;2;203;166;247m'
 DIM=$'\033[2m'
 RESET=$'\033[0m'
 
-# ── Paths & constants ──────────────────────────────────────────────
-CACHE_FILE=/tmp/claude-statusline-usage-cache.json
-CACHE_TTL=60
-KEYCHAIN_SERVICE="Claude Code-credentials"
-SETTINGS_FILE="$HOME/.claude/settings.json"
 SEP=" ${DIM}|${RESET} "
 
 # ── Read stdin JSON ────────────────────────────────────────────────
@@ -42,7 +39,16 @@ current_dir=$(echo "$input" | jq -r '.workspace.current_dir // ""')
 session_id=$(echo "$input" | jq -r '.session_id // ""')
 ctx_size=$(echo "$input" | jq -r '.context_window.context_window_size // 0')
 used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // 0')
-remain_pct=$(echo "$input" | jq -r '.context_window.remaining_percentage // 0')
+
+# Rate limits come straight from the statusline JSON: percent used plus the
+# reset time as an epoch.
+IFS=$'\t' read -r five_hour_pct seven_day_pct five_hour_reset seven_day_reset <<< \
+    "$(echo "$input" | jq -r '[
+        (.rate_limits.five_hour.used_percentage // "" | tostring),
+        (.rate_limits.seven_day.used_percentage // "" | tostring),
+        (.rate_limits.five_hour.resets_at // "" | tostring),
+        (.rate_limits.seven_day.resets_at // "" | tostring)
+    ] | @tsv')"
 
 # ── Helpers ────────────────────────────────────────────────────────
 format_number() {
@@ -95,67 +101,19 @@ progress_bar() {
 }
 
 format_reset_time() {
-    local iso="$1"
+    local epoch="$1"
     local style="$2" # "time" or "datetime"
-    [[ -z "$iso" || "$iso" == "null" ]] && return
-
-    # Parse UTC timestamp to epoch, then format in local TZ
-    local epoch
-    epoch=$(TZ=UTC date -j -f "%Y-%m-%dT%H:%M:%S" "${iso:0:19}" "+%s" 2>/dev/null)
     [[ -z "$epoch" ]] && return
 
     if [[ "$style" == "time" ]]; then
-        date -r "$epoch" "+%H:%M %Z"
+        date -d "@$epoch" "+%H:%M %Z"
     else
-        date -r "$epoch" "+%b %-d, %H:%M %Z" | tr '[:upper:]' '[:lower:]'
+        date -d "@$epoch" "+%b %-d, %H:%M %Z" | tr '[:upper:]' '[:lower:]'
     fi
-}
-
-# ── API Usage (cached) ────────────────────────────────────────────
-fetch_usage() {
-    # Check cache freshness (stat -f %m is BSD/macOS for mtime epoch)
-    if [[ -f "$CACHE_FILE" ]]; then
-        local cache_mtime
-        cache_mtime=$(stat -f %m "$CACHE_FILE" 2>/dev/null || echo 0)
-        local now
-        now=$(date +%s)
-        if (( now - cache_mtime < CACHE_TTL )); then
-            cat "$CACHE_FILE"
-            return 0
-        fi
-    fi
-
-    # Need refresh - get token from macOS keychain
-    local token
-    token=$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
-    if [[ -z "$token" ]]; then
-        [[ -f "$CACHE_FILE" ]] && cat "$CACHE_FILE"
-        return 1
-    fi
-
-    # Call API (3s timeout)
-    local response
-    response=$(curl -s --max-time 3 \
-        -H "Accept: application/json" \
-        -H "Content-Type: application/json" \
-        -H "Authorization: Bearer $token" \
-        -H "anthropic-beta: oauth-2025-04-20" \
-        -H "User-Agent: claude-code/2.1.34" \
-        "https://api.anthropic.com/api/oauth/usage" 2>/dev/null)
-
-    if [[ $? -eq 0 ]] && echo "$response" | jq -e '.five_hour' >/dev/null 2>&1; then
-        echo "$response" > "$CACHE_FILE"
-        echo "$response"
-        return 0
-    fi
-
-    # Fallback to stale cache
-    [[ -f "$CACHE_FILE" ]] && cat "$CACHE_FILE"
-    return 1
 }
 
 # ══════════════════════════════════════════════════════════════════
-# BUILD LINE 1: model | permission | tokens | thinking
+# BUILD LINE 1: model | permission | tokens | last response
 # ══════════════════════════════════════════════════════════════════
 line1=""
 
@@ -177,27 +135,13 @@ esac
 # Token usage
 if (( ctx_size > 0 )); then
     pct_used=$used_pct
-    pct_remain=$remain_pct
     used=$(( ctx_size * pct_used / 100 ))
-    remaining=$(( ctx_size - used ))
 
     tc=$(token_color "$pct_used")
 
     line1+="${SEP}${TEXT}$(format_tokens $used)/$(format_tokens $ctx_size)${RESET}"
     line1+="${SEP}${tc}${pct_used}%${RESET} ${DIM}($(format_number $used))${RESET} ${TEXT}used${RESET}"
 fi
-
-# Thinking status
-thinking="off"
-thinking_color="$DIM"
-if [[ -f "$SETTINGS_FILE" ]]; then
-    tv=$(jq -r '.alwaysThinkingEnabled // false' "$SETTINGS_FILE" 2>/dev/null)
-    if [[ "$tv" == "true" ]]; then
-        thinking="on"
-        thinking_color="$GREEN"
-    fi
-fi
-line1+="${SEP}${thinking_color}thinking: ${thinking}${RESET}"
 
 # Time of the last response, stamped by the Stop hook (last-response-hook.sh)
 if [[ -n "$session_id" && -r "/tmp/claude-last-response-${session_id}" ]]; then
@@ -206,73 +150,53 @@ if [[ -n "$session_id" && -r "/tmp/claude-last-response-${session_id}" ]]; then
 fi
 
 # ══════════════════════════════════════════════════════════════════
-# FETCH & PARSE API USAGE
-# ══════════════════════════════════════════════════════════════════
-usage_json=$(fetch_usage)
-
-five_hour_pct=0; seven_day_pct=0; extra_enabled="false"
-five_hour_reset_iso=""; seven_day_reset_iso=""
-extra_pct=0; extra_used_cents=0; extra_limit_cents=0
-
-if [[ -n "$usage_json" ]]; then
-    IFS=$'\t' read -r five_hour_pct seven_day_pct extra_enabled extra_pct \
-        extra_used_cents extra_limit_cents five_hour_reset_iso seven_day_reset_iso <<< \
-        "$(echo "$usage_json" | jq -r '[
-            (.five_hour.utilization // 0 | round | tostring),
-            (.seven_day.utilization // 0 | round | tostring),
-            (.extra_usage.is_enabled // false | tostring),
-            (.extra_usage.utilization // 0 | round | tostring),
-            (.extra_usage.used_credits // 0 | round | tostring),
-            (.extra_usage.monthly_limit // 0 | round | tostring),
-            (.five_hour.resets_at // ""),
-            (.seven_day.resets_at // "")
-        ] | @tsv')"
-fi
-
-# ══════════════════════════════════════════════════════════════════
-# BUILD LINE 2: current bar | weekly bar | [extra bar]
+# BUILD LINE 2: current bar | weekly bar
 # ══════════════════════════════════════════════════════════════════
 line2=""
-if [[ -n "$usage_json" ]]; then
-    line2+="${TEXT}current:${RESET} $(progress_bar "$five_hour_pct")"
-    line2+="${SEP}${TEXT}weekly:${RESET} $(progress_bar "$seven_day_pct")"
-
-    if [[ "$extra_enabled" == "true" ]]; then
-        ed=$(( extra_used_cents / 100 ))
-        ec=$(( extra_used_cents % 100 ))
-        ld=$(( extra_limit_cents / 100 ))
-        lc=$(( extra_limit_cents % 100 ))
-        line2+="${SEP}${TEXT}extra:${RESET} $(progress_bar "$extra_pct") ${DIM}\$${ed}.$(printf '%02d' $ec)/\$${ld}.$(printf '%02d' $lc)${RESET}"
-    fi
+if [[ -n "$five_hour_pct" || -n "$seven_day_pct" ]]; then
+    line2+="${TEXT}current:${RESET} $(progress_bar "${five_hour_pct:-0}")"
+    line2+="${SEP}${TEXT}weekly:${RESET} $(progress_bar "${seven_day_pct:-0}")"
 else
     line2+="${DIM}usage: unavailable${RESET}"
 fi
 
 # ══════════════════════════════════════════════════════════════════
-# BUILD LINE 3: resets | pwd | git branch
+# BUILD LINE 3: resets
 # ══════════════════════════════════════════════════════════════════
 line3=""
 
-if [[ -n "$usage_json" && -n "$five_hour_reset_iso" ]]; then
-    fh_reset=$(format_reset_time "$five_hour_reset_iso" "time")
-    sd_reset=$(format_reset_time "$seven_day_reset_iso" "datetime")
-    line3+="${TEXT}resets${RESET} ${LAVENDER}${fh_reset}${RESET}"
-    line3+="${SEP}${TEXT}resets${RESET} ${LAVENDER}${sd_reset}${RESET}"
-    line3+="${SEP}"
+if [[ -n "$five_hour_reset" ]]; then
+    line3+="${TEXT}resets${RESET} ${LAVENDER}$(format_reset_time "$five_hour_reset" time)${RESET}"
+    line3+="${SEP}${TEXT}resets${RESET} ${LAVENDER}$(format_reset_time "$seven_day_reset" datetime)${RESET}"
 fi
 
+# ══════════════════════════════════════════════════════════════════
+# BUILD LINE 4: pwd | git branch
+# ══════════════════════════════════════════════════════════════════
 # PWD (replace $HOME with ~)
 dir="${current_dir/#$HOME/\~}"
-line3+="${TEAL}${dir}${RESET}"
+line4="${TEAL}${dir}${RESET}"
 
 # Git branch
 if cd "$current_dir" 2>/dev/null; then
     branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
     if [[ -n "$branch" ]]; then
         [[ "$branch" == "HEAD" ]] && branch="detached*"
-        line3+="${MAUVE}  ${branch}${RESET}"
+        line4+="${MAUVE}  ${branch}${RESET}"
     fi
 fi
 
+# ══════════════════════════════════════════════════════════════════
+# BUILD LINE 5: session id
+# ══════════════════════════════════════════════════════════════════
+line5="${DIM}session${RESET} ${MAUVE}${session_id:-unknown}${RESET}"
+
 # ── Output ─────────────────────────────────────────────────────────
-printf "%s\n%s\n%s" "$line1" "$line2" "$line3"
+# Skip empty lines so a missing block leaves no blank row.
+out=""
+for line in "$line1" "$line2" "$line3" "$line4" "$line5"; do
+    [[ -z "$line" ]] && continue
+    [[ -n "$out" ]] && out+=$'\n'
+    out+="$line"
+done
+printf "%s" "$out"
