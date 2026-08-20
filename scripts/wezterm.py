@@ -67,10 +67,9 @@ def codex_notification(tty_file, text):
     send_notification(tty_file, data["last-assistant-message"], title="Codex")
 
 
-def set_user_var(tty_file, value):
+def set_user_var(tty_file, value, var_name="open-web"):
     """Write WezTerm's SetUserVar escape sequence."""
-    log(f"Setting user var: {value}")
-    var_name = "open-web"
+    log(f"Setting user var: {var_name}={value}")
     encoded_value = base64.b64encode(value.encode("utf-8")).decode("utf-8")
     in_tmux = "TMUX" in os.environ
 
@@ -164,7 +163,8 @@ def main():
     log("Script started")
 
     if len(sys.argv) < 3:
-        print(f"Usage: {sys.argv[0]} <clipboard|notify|open> <text> [title]")
+        print(f"Usage: {sys.argv[0]} <clipboard|notify|open|setvar> <text> [title]")
+        print(f"       {sys.argv[0]} setvar <var-name> <value>")
         sys.exit(1)
 
     operation = sys.argv[1]
@@ -187,6 +187,12 @@ def main():
                 send_notification(tty_file, text, title=title or "Notification")
             elif operation == "open":
                 set_user_var(tty_file, text)
+            elif operation == "setvar":
+                # text is the var name, title is its value.
+                if title is None:
+                    print(f"Usage: {sys.argv[0]} setvar <var-name> <value>")
+                    sys.exit(1)
+                set_user_var(tty_file, title, var_name=text)
             elif operation == "codex":
                 codex_notification(tty_file, text)
             else:
