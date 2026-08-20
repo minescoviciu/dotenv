@@ -1,0 +1,70 @@
+{
+  "_comment": [
+    "Console pages for AWS resource ids and ARNs. Read by wezterm/wezterm.lua",
+    "for the click path and by scripts/aws-console.py for the awsopen command,",
+    "so the two cannot drift apart.",
+    "",
+    "ids: `prefix` plus 8 hex digits (old form) or 17 (current form). `page` is",
+    "the console URL up to and including the trailing `=`; the id is appended.",
+    "",
+    "arns: `regex` is matched by both the Rust regex crate and Python re, so keep",
+    "to syntax both accept - no lookaround. `destination` uses $1..$9 for the",
+    "capture groups.",
+    "",
+    "The IAM classes leave out `+` on purpose. wezterm substitutes captures after",
+    "the format string is fixed, so a capture cannot be percent-encoded, and a raw",
+    "`+` inside the portal's destination query value decodes to a space."
+  ],
+
+  "ids": [
+    { "prefix": "vpc",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#VpcDetails:VpcId=" },
+    { "prefix": "subnet",   "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#SubnetDetails:subnetId=" },
+    { "prefix": "sg",       "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#SecurityGroup:groupId=" },
+    { "prefix": "rtb",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#RouteTableDetails:RouteTableId=" },
+    { "prefix": "igw",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#InternetGateway:internetGatewayId=" },
+    { "prefix": "nat",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#NatGatewayDetails:natGatewayId=" },
+    { "prefix": "acl",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#NetworkAclDetails:networkAclId=" },
+    { "prefix": "vpce",     "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#Endpoints:vpcEndpointId=" },
+    { "prefix": "pcx",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#PeeringConnectionDetails:VpcPeeringConnectionId=" },
+    { "prefix": "tgw",      "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#TransitGatewayDetails:transitGatewayId=" },
+    { "prefix": "eipalloc", "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#ElasticIpDetails:AllocationId=" },
+    { "prefix": "dopt",     "page": "https://console.aws.amazon.com/vpcconsole/home?region={region}#DhcpOptionsDetails:DhcpOptionsId=" },
+    { "prefix": "i",        "page": "https://console.aws.amazon.com/ec2/home?region={region}#InstanceDetails:instanceId=" },
+    { "prefix": "ami",      "page": "https://console.aws.amazon.com/ec2/home?region={region}#ImageDetails:imageId=" },
+    { "prefix": "eni",      "page": "https://console.aws.amazon.com/ec2/home?region={region}#NetworkInterface:networkInterfaceId=" },
+    { "prefix": "vol",      "page": "https://console.aws.amazon.com/ec2/home?region={region}#VolumeDetails:volumeId=" },
+    { "prefix": "snap",     "page": "https://console.aws.amazon.com/ec2/home?region={region}#SnapshotDetails:snapshotId=" },
+    { "prefix": "lt",       "page": "https://console.aws.amazon.com/ec2/home?region={region}#LaunchTemplateDetails:launchTemplateId=" }
+  ],
+
+  "arns": [
+    {
+      "regex": "\\barn:aws:eks:([a-z0-9-]+):\\d{12}:nodegroup/([\\w-]+)/([\\w-]+)",
+      "destination": "https://console.aws.amazon.com/eks/home?region=$1#/clusters/$2/nodegroups/$3"
+    },
+    {
+      "regex": "\\barn:aws:eks:([a-z0-9-]+):\\d{12}:cluster/([\\w-]+)",
+      "destination": "https://console.aws.amazon.com/eks/home?region=$1#/clusters/$2"
+    },
+    {
+      "regex": "\\barn:aws:iam::\\d{12}:role/([\\w=,.@-]+)",
+      "destination": "https://console.aws.amazon.com/iam/home#/roles/$1"
+    },
+    {
+      "regex": "\\barn:aws:iam::\\d{12}:policy/([\\w=,.@-]+)",
+      "destination": "https://console.aws.amazon.com/iam/home#/policies/$1"
+    },
+    {
+      "regex": "\\barn:aws:iam::\\d{12}:user/([\\w=,.@-]+)",
+      "destination": "https://console.aws.amazon.com/iam/home#/users/$1"
+    },
+    {
+      "regex": "\\barn:aws:s3:::([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\\b",
+      "destination": "https://console.aws.amazon.com/s3/buckets/$1"
+    },
+    {
+      "regex": "\\bs3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\\b",
+      "destination": "https://console.aws.amazon.com/s3/buckets/$1"
+    }
+  ]
+}
