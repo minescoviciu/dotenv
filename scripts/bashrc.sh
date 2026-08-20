@@ -64,6 +64,35 @@ WORK_FILE=~/.config/scripts/work.sh
 if [ -f $WORK_FILE ]; then
     source $WORK_FILE
 fi
+
+# Tell WezTerm which AWS account its hyperlink rules should point at, so clicking
+# sg-0052... lands in the right account instead of the login page. Announced only
+# when the resolved profile changes, so the usual cost is one string compare per
+# prompt. A one-shot `AWS_PROFILE=x cmd` never changes this shell's own variable,
+# so it correctly does not trigger an announcement.
+announce_aws_portal() {
+    local profile="${AWS_PROFILE:-${AWS_CONSOLE_PROFILE:-default}}"
+
+    # Two flags, not one: on success stop announcing, and on failure stop
+    # retrying. Without the second, a profile that is not an Identity Center
+    # profile would spawn python3 on every prompt forever.
+    if [ "$profile" = "${__aws_portal_announced:-}" ] ||
+       [ "$profile" = "${__aws_portal_failed:-}" ]; then
+        return
+    fi
+
+    # --profile is passed rather than left to the script, so the value the change
+    # detection above keys on is the value that actually gets published.
+    if ~/.config/scripts/aws-console.py --publish --profile "$profile" >/dev/null 2>&1; then
+        __aws_portal_announced="$profile"
+    else
+        __aws_portal_failed="$profile"
+    fi
+}
+# The vscode branch of prompt.sh deliberately leaves PROMPT_COMMAND unset.
+if [ -n "${PROMPT_COMMAND:-}" ]; then
+    PROMPT_COMMAND="${PROMPT_COMMAND} announce_aws_portal;"
+fi
 AWS_COMPLETER=$(command -v aws_completer)
 if [ -n "$AWS_COMPLETER" ]; then
     complete -C "$AWS_COMPLETER" aws
@@ -109,6 +138,8 @@ __wezterm_send_notification() {
 alias alert='__wezterm_send_notification Done'
 
 alias notify='~/.config/scripts/wezterm.py notify '
+
+alias awsopen='~/.config/scripts/aws-console.py'
 
 __wezterm_open_web() {
     __wezterm_set_user_var "open-web" "$1"
