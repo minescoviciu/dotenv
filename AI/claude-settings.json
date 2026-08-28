@@ -17,10 +17,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/assets/notification-hook.sh"
-          },
-          {
-            "type": "command",
             "command": "$HOME/.claude/assets/last-response-hook.sh"
           }
         ]
@@ -28,7 +24,7 @@
     ],
     "Notification": [
       {
-        "matcher": "*",
+        "matcher": "permission_prompt|idle_prompt|elicitation_dialog",
         "hooks": [
           {
             "type": "command",
