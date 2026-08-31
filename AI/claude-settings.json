@@ -11,6 +11,17 @@
   "model": "opus[1m]",
   "disableClaudeAiConnectors": true,
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/assets/session-record-hook.sh"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "matcher": "*",
