@@ -72,6 +72,16 @@ link "$CWD/AI/claude-assets/agents" ~/.claude/agents                  "claude ag
 link "$CWD/AI/commands"             ~/.claude/commands                "claude commands"
 link "$CWD/AI/skills"               ~/.claude/skills                  "claude skills"
 
+# pi coding agent. Only the files this repo owns are linked. auth.json,
+# models-store.json and sessions/ stay in ~/.pi/agent and are never tracked.
+#
+# pi writes to settings.json itself -- the changelog version on update, and the
+# startup model when you press Ctrl+S in /model -- so those writes land in this
+# repo and show up in git status.
+link "$CWD/AI/pi/settings.json"     ~/.pi/agent/settings.json         "pi settings"
+link "$CWD/AI/AGENTS.md"            ~/.pi/agent/AGENTS.md             "pi AGENTS.md"
+link "$CWD/AI/pi/extensions"        ~/.pi/agent/extensions            "pi extensions"
+
 # macOS-only targets. On Linux these paths do not exist and every one of them
 # used to fail noisily on each run.
 if [ "$(uname)" = "Darwin" ]; then
