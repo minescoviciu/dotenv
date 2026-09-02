@@ -1,0 +1,133 @@
+/**
+ * Statusline widget above the editor, in the layout of the Claude Code
+ * statusline in AI/claude-assets/statusline-command.sh.
+ *
+ *   🔮 opus-4-5  high | 42k/200k | 21% (42,318) used | last 14:07
+ *   ~/dotenv  work
+ *   session pi-statusline
+ *
+ * pi's own footer already carries cost, cache hit rate and the model name, so
+ * this widget repeats none of that on purpose.
+ *
+ * Quota bars (the "current" and "weekly" rows of the Claude statusline) are
+ * missing: pi has no rate-limit data of its own. The provider sends it in the
+ * response headers, so every header with "ratelimit" in the name is written to
+ * DEBUG_FILE. Read that file to learn the real header names, then add the bars.
+ */
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { appendFileSync } from "node:fs";
+import { homedir } from "node:os";
+
+const WIDGET_KEY = "statusline";
+const DEBUG_FILE = "/tmp/pi-statusline-ratelimit.jsonl";
+
+// Catppuccin Mocha, same palette as the Claude statusline.
+const TEXT = "\x1b[38;2;205;214;244m";
+const LAVENDER = "\x1b[38;2;180;190;254m";
+const RED = "\x1b[38;2;243;139;168m";
+const YELLOW = "\x1b[38;2;249;226;175m";
+const GREEN = "\x1b[38;2;166;227;161m";
+const TEAL = "\x1b[38;2;148;226;213m";
+const MAUVE = "\x1b[38;2;203;166;247m";
+const BLUE = "\x1b[38;2;137;180;250m";
+const DIM = "\x1b[2m";
+const RESET = "\x1b[0m";
+
+const SEP = ` ${DIM}|${RESET} `;
+
+let branch: string | undefined;
+let lastResponse: string | undefined;
+
+/** 42318 -> "42k", 1300000 -> "1.3m" */
+function formatTokens(n: number): string {
+	if (n >= 1_000_000) return `${Math.floor(n / 1_000_000)}.${Math.floor((n % 1_000_000) / 100_000)}m`;
+	if (n >= 1000) return `${Math.floor(n / 1000)}k`;
+	return String(n);
+}
+
+function tokenColor(percent: number): string {
+	if (percent > 80) return RED;
+	if (percent > 50) return YELLOW;
+	return GREEN;
+}
+
+function modelLabel(id: string): string {
+	if (id.includes("opus")) return `🔮 ${id}`;
+	if (id.includes("sonnet")) return `🤖 ${id}`;
+	if (id.includes("haiku")) return `⚡ ${id}`;
+	return `🤖 ${id}`;
+}
+
+function shortenPath(path: string): string {
+	const home = homedir();
+	return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+}
+
+function render(ctx: ExtensionContext): void {
+	if (ctx.mode !== "tui") return;
+
+	// Line 1: model, thinking level, context usage, time of the last response.
+	let line1 = `${BLUE}${modelLabel(ctx.model?.id ?? "no model")}${RESET}`;
+	if (ctx.thinkingLevel && ctx.thinkingLevel !== "off") {
+		line1 += ` ${YELLOW}${ctx.thinkingLevel}${RESET}`;
+	}
+	const usage = ctx.getContextUsage();
+	if (usage?.tokens != null && usage.percent != null) {
+		const percent = Math.round(usage.percent);
+		line1 += `${SEP}${TEXT}${formatTokens(usage.tokens)}/${formatTokens(usage.contextWindow)}${RESET}`;
+		line1 += `${SEP}${tokenColor(percent)}${percent}%${RESET}`;
+		line1 += ` ${DIM}(${usage.tokens.toLocaleString("en-US")})${RESET} ${TEXT}used${RESET}`;
+	}
+	if (lastResponse) line1 += `${SEP}${LAVENDER}last ${lastResponse}${RESET}`;
+
+	// Line 2: working directory and git branch.
+	let line2 = `${TEAL}${shortenPath(ctx.cwd)}${RESET}`;
+	if (branch) line2 += `${MAUVE}  ${branch}${RESET}`;
+
+	// Line 3: session name, which pi sets from the first prompt.
+	const name = ctx.sessionManager.getSessionName() || ctx.sessionManager.getSessionId();
+	const line3 = `${DIM}session${RESET} ${MAUVE}${name}${RESET}`;
+
+	ctx.ui.setWidget(WIDGET_KEY, [line1, line2, line3], { placement: "aboveEditor" });
+}
+
+export default function (pi: ExtensionAPI) {
+	const readBranch = async (cwd: string) => {
+		try {
+			const result = await pi.exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 2000 });
+			const name = result.code === 0 ? result.stdout.trim() : "";
+			branch = name === "HEAD" ? "detached*" : name || undefined;
+		} catch {
+			branch = undefined;
+		}
+	};
+
+	pi.on("session_start", async (_event, ctx) => {
+		await readBranch(ctx.cwd);
+		render(ctx);
+	});
+
+	// A turn ends every time the model stops, so this is where usage moves.
+	pi.on("turn_end", (_event, ctx) => render(ctx));
+
+	pi.on("agent_end", async (_event, ctx) => {
+		lastResponse = new Date().toTimeString().slice(0, 5);
+		// A turn can commit or switch branches, so re-read it here.
+		await readBranch(ctx.cwd);
+		render(ctx);
+	});
+
+	pi.on("model_select", (_event, ctx) => render(ctx));
+	pi.on("thinking_level_select", (_event, ctx) => render(ctx));
+
+	// Groundwork for the quota bars. Records the rate-limit headers only.
+	pi.on("after_provider_response", (event, _ctx) => {
+		const limits = Object.entries(event.headers).filter(([key]) => key.toLowerCase().includes("ratelimit"));
+		if (limits.length === 0) return;
+		try {
+			appendFileSync(DEBUG_FILE, `${JSON.stringify(Object.fromEntries(limits))}\n`);
+		} catch {
+			// A statusline must never break a turn.
+		}
+	});
+}
