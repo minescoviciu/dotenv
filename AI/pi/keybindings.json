@@ -1,0 +1,6 @@
+{
+  "app.session.fork": ["ctrl+alt+f"],
+  "app.session.tree": ["ctrl+alt+t"],
+  "app.session.resume": ["ctrl+alt+r"],
+  "app.models.save": ["ctrl+s", "ctrl+alt+s"]
+}
