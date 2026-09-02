@@ -1,0 +1,9 @@
+{
+  "name": "dotenv-pi",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Type support for the pi extensions in this repo. Never published.",
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^0.84.4"
+  }
+}
