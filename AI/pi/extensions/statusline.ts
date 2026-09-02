@@ -1,5 +1,5 @@
 /**
- * Statusline widget above the editor, in the layout of the Claude Code
+ * Statusline widget below the editor, in the layout of the Claude Code
  * statusline in AI/claude-assets/statusline-command.sh.
  *
  *   🔮 opus-4-5  high | 42k/200k | 21% (42,318) used | last 14:07
@@ -88,7 +88,7 @@ function render(ctx: ExtensionContext): void {
 	const name = ctx.sessionManager.getSessionName() || ctx.sessionManager.getSessionId();
 	const line3 = `${DIM}session${RESET} ${MAUVE}${name}${RESET}`;
 
-	ctx.ui.setWidget(WIDGET_KEY, [line1, line2, line3], { placement: "aboveEditor" });
+	ctx.ui.setWidget(WIDGET_KEY, [line1, line2, line3], { placement: "belowEditor" });
 }
 
 export default function (pi: ExtensionAPI) {
