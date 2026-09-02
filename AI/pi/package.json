@@ -4,6 +4,8 @@
   "private": true,
   "description": "Type support for the pi extensions in this repo. Never published.",
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^0.84.4"
+    "@earendil-works/pi-coding-agent": "^0.84.4",
+    "@types/node": "^26.4.1",
+    "typescript": "^7.0.2"
   }
 }
