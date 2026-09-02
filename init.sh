@@ -79,6 +79,7 @@ link "$CWD/AI/skills"               ~/.claude/skills                  "claude sk
 # startup model when you press Ctrl+S in /model -- so those writes land in this
 # repo and show up in git status.
 link "$CWD/AI/pi/settings.json"     ~/.pi/agent/settings.json         "pi settings"
+link "$CWD/AI/pi/keybindings.json"  ~/.pi/agent/keybindings.json      "pi keybindings"
 link "$CWD/AI/AGENTS.md"            ~/.pi/agent/AGENTS.md             "pi AGENTS.md"
 link "$CWD/AI/pi/extensions"        ~/.pi/agent/extensions            "pi extensions"
 
