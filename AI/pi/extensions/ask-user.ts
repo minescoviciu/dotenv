@@ -1,36 +1,57 @@
 /**
- * ask_user tool: a multiple-choice question with a notes field, the way Claude
- * Code asks. AI/AGENTS.md requires questions to go through a structured tool,
- * and pi has none of its own.
+ * ask_user tool: up to four multiple-choice questions in one dialog, each with
+ * an optional notes field, the way Claude Code and opencode ask.
+ * AI/AGENTS.md requires questions to go through a structured tool, and pi has
+ * none of its own.
  *
- * The notes step runs after every answer, so a pick can carry the reason with
- * it. Both steps use pi's built-in dialogs. examples/extensions/question.ts and
- * questionnaire.ts build the same thing as one custom component, which is the
- * way to add multi-select and a single-screen layout later.
+ * One question per tab. Tab moves to the notes field, so notes cost a keypress
+ * only when there is something to say. The last option is always "Other", which
+ * opens an editor for an answer the model did not offer.
+ *
+ * Built on examples/extensions/question.ts, which does the single-question case.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Editor, type EditorTheme, Key, matchesKey, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
-const OTHER = "Other (type my own answer)";
-const NOTES_PLACEHOLDER = "why, or anything else worth knowing -- Enter to skip";
+const OTHER_LABEL = "Other (write my own)";
+const MAX_QUESTIONS = 4;
 
 const AskUserParams = Type.Object({
-	question: Type.String({ description: "The question to ask. Complete sentence, ends with a question mark." }),
-	header: Type.Optional(Type.String({ description: "Short label for the dialog, at most 12 characters." })),
-	options: Type.Array(
+	questions: Type.Array(
 		Type.Object({
-			label: Type.String({ description: "The choice itself, 1 to 5 words." }),
-			description: Type.Optional(Type.String({ description: "What this choice means or implies." })),
+			question: Type.String({ description: "The question. A complete sentence that ends with a question mark." }),
+			header: Type.Optional(Type.String({ description: "Short tab label, at most 12 characters." })),
+			options: Type.Array(
+				Type.Object({
+					label: Type.String({ description: "The choice itself, 1 to 5 words." }),
+					description: Type.Optional(Type.String({ description: "What this choice means or implies." })),
+				}),
+				{ description: "Two to four choices. An Other entry is always added." },
+			),
 		}),
-		{ description: "Two to four choices. The user can always answer something else." },
+		{ description: `One to ${MAX_QUESTIONS} questions, asked in one dialog.` },
 	),
 });
 
-/** Details recorded on the tool result, so a forked session keeps the answer. */
-interface AskUserDetails {
+interface AnswerRecord {
 	question: string;
 	answer: string | null;
+	written: boolean;
 	notes?: string;
+}
+
+interface AskUserDetails {
+	answers: AnswerRecord[];
+	cancelled: boolean;
+}
+
+/** Per-question state the dialog collects. */
+interface Draft {
+	optionIndex: number;
+	written: string;
+	notes: string;
+	answered: boolean;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -38,53 +59,296 @@ export default function (pi: ExtensionAPI) {
 		name: "ask_user",
 		label: "Ask user",
 		description:
-			"Ask the user a multiple-choice question and read back their answer with any notes they add. " +
-			"Use it when a decision is genuinely the user's: two readings of the request would lead to " +
-			"materially different work, and the repository cannot settle it.",
-		promptSnippet: "ask_user - put a decision that is the user's to make to them as a multiple-choice question.",
+			"Ask the user up to four multiple-choice questions in one dialog and read back their answers " +
+			"with any notes they add. Use it when a decision is genuinely the user's: two readings of the " +
+			"request would lead to materially different work, and the repository cannot settle it.",
+		promptSnippet: "ask_user - put decisions that are the user's to make to them as multiple-choice questions.",
 		promptGuidelines: [
 			"Ask through ask_user rather than in prose, including for open requirements.",
-			"Offer two to four concrete options and say what each one implies.",
+			"Offer two to four concrete options per question and say what each one implies.",
+			"Group the questions of one decision into a single ask_user call.",
 			"Do not ask what the code, the docs or a sensible default already answers.",
 		],
 		parameters: AskUserParams,
-		// Dialogs take the screen, so never run two at once.
+		// The dialog takes the screen, so never run two at once.
 		executionMode: "sequential",
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const fail = (text: string) => ({
-				content: [{ type: "text" as const, text }],
-				details: { question: params.question, answer: null } as AskUserDetails,
+			const questions = params.questions.slice(0, MAX_QUESTIONS);
+			const fail = (text: string): { content: [{ type: "text"; text: string }]; details: AskUserDetails } => ({
+				content: [{ type: "text", text }],
+				details: {
+					answers: questions.map((q) => ({ question: q.question, answer: null, written: false })),
+					cancelled: true,
+				},
 			});
 
 			if (ctx.mode !== "tui") return fail("Error: ask_user needs the interactive TUI.");
-			if (params.options.length === 0) return fail("Error: ask_user needs at least one option.");
+			if (questions.length === 0) return fail("Error: ask_user needs at least one question.");
+			if (questions.some((q) => q.options.length === 0)) return fail("Error: every question needs options.");
 
-			const title = params.header ? `${params.header}: ${params.question}` : params.question;
-			const labels = params.options.map((option) =>
-				option.description ? `${option.label} -- ${option.description}` : option.label,
-			);
+			const result = await ctx.ui.custom<Draft[] | null>((tui, theme, _keybindings, done) => {
+				const drafts: Draft[] = questions.map(() => ({
+					optionIndex: 0,
+					written: "",
+					notes: "",
+					answered: false,
+				}));
+				let qIndex = 0;
+				let focus: "options" | "written" | "notes" = "options";
+				let cachedLines: string[] | undefined;
 
-			const picked = await ctx.ui.select(title, [...labels, OTHER]);
-			if (picked === undefined) return fail("The user dismissed the question. Do not ask it again.");
+				const editorTheme: EditorTheme = {
+					borderColor: (s) => theme.fg("accent", s),
+					selectList: {
+						selectedPrefix: (t) => theme.fg("accent", t),
+						selectedText: (t) => theme.fg("accent", t),
+						description: (t) => theme.fg("muted", t),
+						scrollInfo: (t) => theme.fg("dim", t),
+						noMatch: (t) => theme.fg("warning", t),
+					},
+				};
+				const writtenEditor = new Editor(tui, editorTheme);
+				const notesEditor = new Editor(tui, editorTheme);
 
-			let answer: string;
-			if (picked === OTHER) {
-				const typed = await ctx.ui.input(params.question, "your answer");
-				if (!typed?.trim()) return fail("The user dismissed the question. Do not ask it again.");
-				answer = typed.trim();
-			} else {
-				// Report the label the model offered, not the line with the description.
-				answer = params.options[labels.indexOf(picked)]?.label ?? picked;
-			}
+				const refresh = () => {
+					cachedLines = undefined;
+					tui.requestRender();
+				};
 
-			const notes = (await ctx.ui.input("Notes (optional)", NOTES_PLACEHOLDER))?.trim();
+				/** The Other entry sits after the model's options. */
+				const otherIndex = (index: number) => questions[index].options.length;
 
-			const text = [`Question: ${params.question}`, `Answer: ${answer}`, `Notes: ${notes || "(none)"}`].join("\n");
-			return {
-				content: [{ type: "text" as const, text }],
-				details: { question: params.question, answer, ...(notes ? { notes } : {}) } as AskUserDetails,
-			};
+				const advance = () => {
+					drafts[qIndex].answered = true;
+					focus = "options";
+					const next = drafts.findIndex((draft, index) => index > qIndex && !draft.answered);
+					if (next !== -1) {
+						qIndex = next;
+						syncEditors();
+						refresh();
+						return;
+					}
+					if (drafts.every((draft) => draft.answered)) {
+						done(drafts);
+						return;
+					}
+					refresh();
+				};
+
+				const syncEditors = () => {
+					writtenEditor.setText(drafts[qIndex].written);
+					notesEditor.setText(drafts[qIndex].notes);
+				};
+
+				writtenEditor.onSubmit = (value) => {
+					const text = value.trim();
+					if (!text) {
+						focus = "options";
+						refresh();
+						return;
+					}
+					drafts[qIndex].written = text;
+					drafts[qIndex].optionIndex = otherIndex(qIndex);
+					advance();
+				};
+
+				notesEditor.onSubmit = (value) => {
+					drafts[qIndex].notes = value.trim();
+					focus = "options";
+					refresh();
+				};
+
+				const handleInput = (data: string) => {
+					if (focus === "written" || focus === "notes") {
+						const editor = focus === "written" ? writtenEditor : notesEditor;
+						if (matchesKey(data, Key.escape) || matchesKey(data, Key.tab)) {
+							// Keep what was typed. Escape leaves the field, never the dialog.
+							if (focus === "notes") drafts[qIndex].notes = editor.getText().trim();
+							else drafts[qIndex].written = editor.getText().trim();
+							focus = "options";
+							refresh();
+							return;
+						}
+						editor.handleInput(data);
+						refresh();
+						return;
+					}
+
+					if (matchesKey(data, Key.up)) {
+						drafts[qIndex].optionIndex = Math.max(0, drafts[qIndex].optionIndex - 1);
+						refresh();
+						return;
+					}
+					if (matchesKey(data, Key.down)) {
+						drafts[qIndex].optionIndex = Math.min(otherIndex(qIndex), drafts[qIndex].optionIndex + 1);
+						refresh();
+						return;
+					}
+					if (matchesKey(data, Key.left) || matchesKey(data, Key.shift("tab"))) {
+						qIndex = (qIndex - 1 + questions.length) % questions.length;
+						syncEditors();
+						refresh();
+						return;
+					}
+					if (matchesKey(data, Key.right)) {
+						qIndex = (qIndex + 1) % questions.length;
+						syncEditors();
+						refresh();
+						return;
+					}
+					if (matchesKey(data, Key.tab)) {
+						focus = "notes";
+						notesEditor.setText(drafts[qIndex].notes);
+						refresh();
+						return;
+					}
+					if (matchesKey(data, Key.enter)) {
+						if (drafts[qIndex].optionIndex === otherIndex(qIndex)) {
+							focus = "written";
+							writtenEditor.setText(drafts[qIndex].written);
+							refresh();
+							return;
+						}
+						advance();
+						return;
+					}
+					if (matchesKey(data, Key.ctrl("s"))) {
+						done(drafts);
+						return;
+					}
+					if (matchesKey(data, Key.escape)) done(null);
+				};
+
+				const render = (width: number): string[] => {
+					if (cachedLines) return cachedLines;
+					const lines: string[] = [];
+					const renderWidth = Math.max(1, width);
+
+					const addWrapped = (prefix: string, text: string) => {
+						const prefixWidth = visibleWidth(prefix);
+						if (prefixWidth >= renderWidth) {
+							lines.push(...wrapTextWithAnsi(prefix + text, renderWidth));
+							return;
+						}
+						const wrapped = wrapTextWithAnsi(text, renderWidth - prefixWidth);
+						const continuation = " ".repeat(prefixWidth);
+						wrapped.forEach((line, index) => lines.push(`${index === 0 ? prefix : continuation}${line}`));
+					};
+
+					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
+
+					// The tab strip, one entry per question, with a tick when answered.
+					if (questions.length > 1) {
+						const tabs = questions.map((question, index) => {
+							const label = question.header ?? `Q${index + 1}`;
+							const mark = drafts[index].answered ? "✓ " : "";
+							const text = ` ${mark}${index + 1}. ${label} `;
+							return index === qIndex ? theme.fg("accent", `[${text}]`) : theme.fg("dim", ` ${text} `);
+						});
+						addWrapped(" ", tabs.join(""));
+						lines.push("");
+					}
+
+					const question = questions[qIndex];
+					const draft = drafts[qIndex];
+					addWrapped(" ", theme.fg("text", question.question));
+					lines.push("");
+
+					const entries = [...question.options.map((option) => option.label), OTHER_LABEL];
+					entries.forEach((label, index) => {
+						const selected = index === draft.optionIndex && focus === "options";
+						const isOther = index === otherIndex(qIndex);
+						const chosen = draft.answered && index === draft.optionIndex;
+						const prefix = selected ? theme.fg("accent", "> ") : chosen ? theme.fg("success", "✓ ") : "  ";
+						const shown = isOther && draft.written ? `${label}: ${draft.written}` : label;
+						addWrapped(prefix, theme.fg(selected || chosen ? "accent" : "text", `${index + 1}. ${shown}`));
+						const description = question.options[index]?.description;
+						if (description) addWrapped("     ", theme.fg("muted", description));
+					});
+
+					if (focus === "written") {
+						lines.push("");
+						addWrapped(" ", theme.fg("muted", "Your answer:"));
+						for (const line of writtenEditor.render(Math.max(1, renderWidth - 2))) lines.push(` ${line}`);
+					}
+
+					if (focus === "notes") {
+						lines.push("");
+						addWrapped(" ", theme.fg("muted", "Notes:"));
+						for (const line of notesEditor.render(Math.max(1, renderWidth - 2))) lines.push(` ${line}`);
+					} else if (draft.notes) {
+						lines.push("");
+						addWrapped(" ", `${theme.fg("muted", "Notes: ")}${theme.fg("text", draft.notes)}`);
+					}
+
+					lines.push("");
+					const hint =
+						focus === "options"
+							? questions.length > 1
+								? "↑↓ choose • Enter select • Tab notes • ←→ question • Ctrl+S submit • Esc cancel"
+								: "↑↓ choose • Enter select • Tab notes • Esc cancel"
+							: "Enter done • Esc back to options";
+					addWrapped(" ", theme.fg("dim", hint));
+					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
+
+					cachedLines = lines;
+					return lines;
+				};
+
+				return {
+					render,
+					invalidate: () => {
+						cachedLines = undefined;
+					},
+					handleInput,
+				};
+			});
+
+			if (!result) return fail("The user dismissed the questions. Do not ask them again.");
+
+			const answers: AnswerRecord[] = questions.map((question, index) => {
+				const draft = result[index];
+				const wrote = draft.optionIndex === question.options.length;
+				const answer = !draft.answered ? null : wrote ? draft.written : question.options[draft.optionIndex].label;
+				return {
+					question: question.question,
+					answer: answer || null,
+					written: wrote,
+					...(draft.notes ? { notes: draft.notes } : {}),
+				};
+			});
+
+			const text = answers
+				.map((record, index) => {
+					const lines = [`${index + 1}. ${record.question}`];
+					lines.push(`   Answer: ${record.answer ?? "(not answered)"}${record.written ? " (written)" : ""}`);
+					if (record.notes) lines.push(`   Notes: ${record.notes}`);
+					return lines.join("\n");
+				})
+				.join("\n");
+
+			return { content: [{ type: "text" as const, text }], details: { answers, cancelled: false } };
+		},
+
+		renderCall(args, theme, _context) {
+			const list = Array.isArray(args.questions) ? args.questions : [];
+			const heads = list.map((q, i) => q.header ?? `Q${i + 1}`).join(", ");
+			return new Text(theme.fg("toolTitle", theme.bold("ask_user ")) + theme.fg("muted", heads), 0, 0);
+		},
+
+		renderResult(result, _options, theme, _context) {
+			const details = result.details as AskUserDetails | undefined;
+			if (!details) return new Text("", 0, 0);
+			if (details.cancelled) return new Text(theme.fg("warning", "Dismissed"), 0, 0);
+			const text = details.answers
+				.map((record) => {
+					const answer = record.answer ?? theme.fg("warning", "(not answered)");
+					const notes = record.notes ? theme.fg("muted", ` — ${record.notes}`) : "";
+					return `${theme.fg("success", "✓ ")}${theme.fg("accent", answer)}${notes}`;
+				})
+				.join("\n");
+			return new Text(text, 0, 0);
 		},
 	});
 }
