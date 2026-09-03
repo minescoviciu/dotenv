@@ -115,9 +115,18 @@ function lines(ctx: ExtensionContext, branch: string | null | undefined): string
 export default function (pi: ExtensionAPI) {
 	// Set by the footer factory, so the events below can ask for a redraw.
 	let requestRender: (() => void) | undefined;
+	let installed = false;
 
-	pi.on("session_start", (_event, ctx) => {
-		if (ctx.mode !== "tui") return;
+	/**
+	 * Install the footer. Runs on several events, not only session_start: the
+	 * extension runner holds a no-op setFooter until an interactive UI is
+	 * attached, so the call at startup can land on the stub and do nothing.
+	 */
+	const install = (ctx: ExtensionContext): void => {
+		if (installed || ctx.mode !== "tui") return;
+		installed = true;
+		// Clear the widget an earlier version of this extension left behind.
+		ctx.ui.setWidget("statusline", undefined);
 		ctx.ui.setFooter((tui, _theme, footerData) => {
 			requestRender = () => tui.requestRender();
 			const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
@@ -130,15 +139,40 @@ export default function (pi: ExtensionAPI) {
 				render: (_width: number) => lines(ctx, footerData.getGitBranch()),
 			};
 		});
+	};
+
+	/** Toggle the statusline, to tell a missing footer from a stale one. */
+	pi.registerCommand("statusline", {
+		description: "Toggle the custom statusline footer",
+		handler: async (_args, ctx) => {
+			if (installed) {
+				ctx.ui.setFooter(undefined);
+				installed = false;
+				requestRender = undefined;
+				ctx.ui.notify("Statusline off, pi's own footer restored", "info");
+				return;
+			}
+			install(ctx);
+			ctx.ui.notify(installed ? "Statusline on" : "Statusline needs the interactive TUI", "info");
+		},
 	});
 
+	pi.on("session_start", (_event, ctx) => install(ctx));
+
 	// A turn ends every time the model stops, so this is where usage moves.
-	pi.on("turn_end", () => requestRender?.());
-	pi.on("model_select", () => requestRender?.());
+	pi.on("turn_end", (_event, ctx) => {
+		install(ctx);
+		requestRender?.();
+	});
+	pi.on("model_select", (_event, ctx) => {
+		install(ctx);
+		requestRender?.();
+	});
 	pi.on("thinking_level_select", () => requestRender?.());
 
-	pi.on("agent_end", () => {
+	pi.on("agent_end", (_event, ctx) => {
 		lastResponse = new Date().toTimeString().slice(0, 5);
+		install(ctx);
 		requestRender?.();
 	});
 
