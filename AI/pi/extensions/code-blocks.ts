@@ -2,21 +2,28 @@
  * Copies a fenced code block from the conversation into the tmux paste buffer,
  * so a command in a reply can be run without selecting it with the mouse.
  *
- * Ctrl+Alt+C or /copy. One block copies straight away, several open a picker,
- * newest first. Outside tmux it falls back to scripts/wezterm.py clipboard,
- * the same path AI/claude-assets uses for its notifications.
+ * Ctrl+Alt+C or /copy opens a copy mode in the spirit of tmux: n and p step
+ * through the blocks newest first, the current one is shown in full, Enter or y
+ * copies it, and a copied block keeps a tick. Outside tmux it falls back to
+ * scripts/wezterm.py clipboard, the same path AI/claude-assets uses for its
+ * notifications.
+ *
+ * The block is shown in an overlay rather than by scrolling to it: pi gives
+ * extensions no way to move the transcript viewport.
  *
  * Pair it with "markdown": { "codeBlockIndent": "" } in settings.json, which
  * drops the two leading spaces pi puts in front of code so a mouse selection
  * copies the code and nothing else.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Key, matchesKey } from "@earendil-works/pi-tui";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const FENCE = /```([^\n`]*)\n([\s\S]*?)```/g;
 const MAX_BLOCKS = 20;
+const PREVIEW_ROWS = 16;
 const WEZTERM = join(homedir(), ".config", "scripts", "wezterm.py");
 
 interface Block {
@@ -41,14 +48,6 @@ function collectBlocks(ctx: ExtensionContext): Block[] {
 		}
 	}
 	return blocks.reverse().slice(0, MAX_BLOCKS);
-}
-
-/** One line describing a block, for the picker. */
-function describe(block: Block, index: number): string {
-	const lines = block.code.split("\n");
-	const first = lines[0].length > 60 ? `${lines[0].slice(0, 59)}…` : lines[0];
-	const count = lines.length === 1 ? "1 line" : `${lines.length} lines`;
-	return `${index + 1}. ${block.language || "text"} · ${count} · ${first}`;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -79,31 +78,113 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.notify(`Copied ${lines} lines to the clipboard`, "info");
 	};
 
-	const pickAndCopy = async (ctx: ExtensionContext) => {
+	/** Copy mode: step through the blocks and yank the one on screen. */
+	const copyMode = async (ctx: ExtensionContext) => {
 		if (ctx.mode !== "tui") return;
 		const blocks = collectBlocks(ctx);
 		if (blocks.length === 0) {
 			ctx.ui.notify("No code block in this conversation", "warning");
 			return;
 		}
-		if (blocks.length === 1) {
-			await copy(blocks[0].code, ctx);
-			return;
-		}
-		const labels = blocks.map(describe);
-		const picked = await ctx.ui.select("Copy which code block?", labels);
-		if (picked === undefined) return;
-		const index = labels.indexOf(picked);
-		if (index >= 0) await copy(blocks[index].code, ctx);
+
+		const copied = new Set<string>();
+		await ctx.ui.custom<null>((tui, theme, _keybindings, done) => {
+			let index = 0;
+			let scroll = 0;
+			let cachedLines: string[] | undefined;
+
+			const refresh = () => {
+				cachedLines = undefined;
+				tui.requestRender();
+			};
+
+			const move = (delta: number) => {
+				index = (index + delta + blocks.length) % blocks.length;
+				scroll = 0;
+				refresh();
+			};
+
+			const handleInput = (data: string) => {
+				if (matchesKey(data, "n") || matchesKey(data, "j")) return move(1);
+				if (matchesKey(data, "p") || matchesKey(data, "k")) return move(-1);
+				if (matchesKey(data, "g")) {
+					index = 0;
+					scroll = 0;
+					return refresh();
+				}
+				if (matchesKey(data, "shift+g")) {
+					index = blocks.length - 1;
+					scroll = 0;
+					return refresh();
+				}
+				if (matchesKey(data, Key.down)) {
+					const lines = blocks[index].code.split("\n").length;
+					scroll = Math.min(Math.max(0, lines - PREVIEW_ROWS), scroll + 1);
+					return refresh();
+				}
+				if (matchesKey(data, Key.up)) {
+					scroll = Math.max(0, scroll - 1);
+					return refresh();
+				}
+				if (matchesKey(data, Key.enter) || matchesKey(data, "y")) {
+					const block = blocks[index];
+					copied.add(block.code);
+					refresh();
+					void copy(block.code, ctx);
+					return;
+				}
+				if (matchesKey(data, Key.escape) || matchesKey(data, "q")) done(null);
+			};
+
+			const render = (width: number): string[] => {
+				if (cachedLines) return cachedLines;
+				const renderWidth = Math.max(20, width);
+				const block = blocks[index];
+				const codeLines = block.code.split("\n");
+				const rule = theme.fg("accent", "─".repeat(renderWidth));
+				const lines: string[] = [rule];
+
+				const head = ` copy mode · block ${index + 1}/${blocks.length} · ${block.language || "text"} · ${codeLines.length} lines`;
+				const tick = copied.has(block.code) ? theme.fg("success", "  ✓ copied") : "";
+				lines.push(theme.fg("accent", head) + tick);
+				lines.push(rule);
+
+				const gutter = String(codeLines.length).length;
+				const window = codeLines.slice(scroll, scroll + PREVIEW_ROWS);
+				window.forEach((code, offset) => {
+					const number = String(scroll + offset + 1).padStart(gutter, " ");
+					const room = renderWidth - gutter - 4;
+					const shown = code.length > room ? `${code.slice(0, Math.max(1, room - 1))}…` : code;
+					lines.push(`${theme.fg("dim", ` ${number} │ `)}${theme.fg("text", shown)}`);
+				});
+				if (codeLines.length > scroll + PREVIEW_ROWS) {
+					lines.push(theme.fg("dim", `     … ${codeLines.length - scroll - PREVIEW_ROWS} more lines, ↓ to scroll`));
+				}
+
+				lines.push(rule);
+				lines.push(theme.fg("dim", " n/j next · p/k prev · g/G first/last · ↑↓ scroll · Enter or y copy · Esc quit"));
+				lines.push(rule);
+				cachedLines = lines;
+				return lines;
+			};
+
+			return {
+				render,
+				invalidate: () => {
+					cachedLines = undefined;
+				},
+				handleInput,
+			};
+		});
 	};
 
 	pi.registerCommand("copy", {
-		description: "Copy a code block from the conversation to the tmux buffer",
-		handler: async (_args, ctx) => pickAndCopy(ctx),
+		description: "Step through the code blocks and copy one to the tmux buffer",
+		handler: async (_args, ctx) => copyMode(ctx),
 	});
 
 	pi.registerShortcut("ctrl+alt+c", {
-		description: "Copy a code block to the tmux buffer",
-		handler: (ctx) => pickAndCopy(ctx),
+		description: "Copy mode: step through the code blocks",
+		handler: (ctx) => copyMode(ctx),
 	});
 }
