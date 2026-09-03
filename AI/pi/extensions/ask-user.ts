@@ -13,7 +13,16 @@
  * Built on examples/extensions/question.ts, which does the single-question case.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Editor, type EditorTheme, Key, matchesKey, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+	Editor,
+	type EditorTheme,
+	Key,
+	matchesKey,
+	Text,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 const OTHER_LABEL = "Other (write my own)";
@@ -331,8 +340,8 @@ export default function (pi: ExtensionAPI) {
 						const warning = blank > 0 ? ` • ${blank} still blank` : "";
 						addWrapped(" ", theme.fg("dim", `Enter submit • ←→ back to a question • Esc cancel${warning}`));
 						lines.push(theme.fg("accent", "─".repeat(renderWidth)));
-						cachedLines = lines;
-						return lines;
+						cachedLines = lines.map((line) => truncateToWidth(line, renderWidth));
+						return cachedLines;
 					}
 
 					const question = questions[qIndex];
@@ -385,8 +394,9 @@ export default function (pi: ExtensionAPI) {
 					addWrapped(" ", theme.fg("dim", hint));
 					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 
-					cachedLines = lines;
-					return lines;
+					// pi rejects any line wider than the terminal, so clip every one.
+					cachedLines = lines.map((line) => truncateToWidth(line, renderWidth));
+					return cachedLines;
 				};
 
 				return {

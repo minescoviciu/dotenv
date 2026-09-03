@@ -10,7 +10,6 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const WIDGET_KEY = "queued";
 const MAX_ROWS = 6;
-const MAX_TEXT = 96;
 
 // Catppuccin Mocha, same palette as the statusline.
 const GREEN = "\x1b[38;2;166;227;161m";
@@ -25,10 +24,17 @@ interface Queued {
 	readAt?: string;
 }
 
-/** One line, short enough to sit above the editor. */
-function oneLine(text: string): string {
+/** One line, short enough to sit above the editor without wrapping. */
+function oneLine(text: string, room: number): string {
 	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length > MAX_TEXT ? `${flat.slice(0, MAX_TEXT - 1)}…` : flat;
+	return flat.length > room ? `${flat.slice(0, Math.max(1, room - 1))}…` : flat;
+}
+
+/** Widgets are handed no width, so the terminal is the only source. */
+function textRoom(): number {
+	const columns = process.stdout.columns ?? 80;
+	// Room left after the mark, the label and the spaces around them.
+	return Math.max(16, columns - 24);
 }
 
 /** The text of every user message on the current branch. */
@@ -60,10 +66,12 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		const shown = queue.slice(0, MAX_ROWS);
+		const room = textRoom();
 		const lines = shown.map((item) => {
-			if (item.readAt) return `${GREEN}✓${RESET} ${DIM}read ${item.readAt}${RESET} ${TEXT}${oneLine(item.text)}${RESET}`;
+			const text = oneLine(item.text, room);
+			if (item.readAt) return `${GREEN}✓${RESET} ${DIM}read ${item.readAt}${RESET} ${TEXT}${text}${RESET}`;
 			const mark = item.behavior === "steer" ? "→" : "⇥";
-			return `${YELLOW}${mark}${RESET} ${DIM}${item.behavior}${RESET} ${TEXT}${oneLine(item.text)}${RESET}`;
+			return `${YELLOW}${mark}${RESET} ${DIM}${item.behavior}${RESET} ${TEXT}${text}${RESET}`;
 		});
 		if (queue.length > shown.length) {
 			lines.push(`${DIM}  +${queue.length - shown.length} more queued${RESET}`);

@@ -12,6 +12,7 @@
  * DEBUG_FILE. Read that file to learn the real header names, then add the bars.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 
@@ -136,7 +137,9 @@ export default function (pi: ExtensionAPI) {
 					unsubscribe();
 				},
 				invalidate() {},
-				render: (_width: number) => lines(ctx, footerData.getGitBranch()),
+				// pi rejects any line wider than the terminal, so clip every one.
+				render: (width: number) =>
+					lines(ctx, footerData.getGitBranch()).map((line) => truncateToWidth(line, width)),
 			};
 		});
 	};
