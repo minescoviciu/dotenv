@@ -3,8 +3,8 @@
  * so a command in a reply can be run without selecting it with the mouse.
  *
  * Ctrl+Alt+C or /copy opens a copy mode in the spirit of tmux: n and p step
- * through the blocks newest first, the current one is shown in full, Enter or y
- * copies it, and a copied block keeps a tick. Outside tmux it falls back to
+ * through the blocks newest first, the current one is shown in full, and Enter
+ * or y copies it and closes. Outside tmux it falls back to
  * scripts/wezterm.py clipboard, the same path AI/claude-assets uses for its
  * notifications.
  *
@@ -87,7 +87,6 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 
-		const copied = new Set<string>();
 		await ctx.ui.custom<null>((tui, theme, _keybindings, done) => {
 			let index = 0;
 			let scroll = 0;
@@ -127,10 +126,10 @@ export default function (pi: ExtensionAPI) {
 					return refresh();
 				}
 				if (matchesKey(data, Key.enter) || matchesKey(data, "y")) {
-					const block = blocks[index];
-					copied.add(block.code);
-					refresh();
-					void copy(block.code, ctx);
+					// Copy runs after the overlay closes, so its notice is visible.
+					const code = blocks[index].code;
+					done(null);
+					void copy(code, ctx);
 					return;
 				}
 				if (matchesKey(data, Key.escape) || matchesKey(data, "q")) done(null);
@@ -145,8 +144,7 @@ export default function (pi: ExtensionAPI) {
 				const lines: string[] = [rule];
 
 				const head = ` copy mode · block ${index + 1}/${blocks.length} · ${block.language || "text"} · ${codeLines.length} lines`;
-				const tick = copied.has(block.code) ? theme.fg("success", "  ✓ copied") : "";
-				lines.push(theme.fg("accent", head) + tick);
+				lines.push(theme.fg("accent", head));
 				lines.push(rule);
 
 				const gutter = String(codeLines.length).length;
@@ -162,7 +160,7 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				lines.push(rule);
-				lines.push(theme.fg("dim", " n/j next · p/k prev · g/G first/last · ↑↓ scroll · Enter or y copy · Esc quit"));
+				lines.push(theme.fg("dim", " n/j next · p/k prev · g/G first/last · ↑↓ scroll · Enter or y copy and close · Esc quit"));
 				lines.push(rule);
 				cachedLines = lines;
 				return lines;
