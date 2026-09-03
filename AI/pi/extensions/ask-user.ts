@@ -28,6 +28,9 @@ const AskUserParams = Type.Object({
 				Type.Object({
 					label: Type.String({ description: "The choice itself, 1 to 5 words." }),
 					description: Type.Optional(Type.String({ description: "What this choice means or implies." })),
+					recommended: Type.Optional(
+						Type.Boolean({ description: "Mark the one option you would pick. At most one per question." }),
+					),
 				}),
 				{ description: "Two to four choices. An Other entry is always added." },
 			),
@@ -70,6 +73,7 @@ export default function (pi: ExtensionAPI) {
 		promptGuidelines: [
 			"Ask through ask_user rather than in prose, including for open requirements.",
 			"Offer two to four concrete options per question and say what each one implies.",
+			"Set recommended on the option you would pick when you have a view, and say why in its description.",
 			"Group the questions of one decision into a single ask_user call.",
 			"Do not ask what the code, the docs or a sensible default already answers.",
 		],
@@ -97,8 +101,12 @@ export default function (pi: ExtensionAPI) {
 			if (questions.some((q) => q.options.length === 0)) return fail("Error: every question needs options.");
 
 			const result = await ctx.ui.custom<Draft[] | null>((tui, theme, _keybindings, done) => {
-				const drafts: Draft[] = questions.map(() => ({
-					optionIndex: 0,
+				const drafts: Draft[] = questions.map((question) => ({
+					// Start on the recommended option, so Enter takes the advice.
+					optionIndex: Math.max(
+						0,
+						question.options.findIndex((option) => option.recommended === true),
+					),
 					written: "",
 					notes: "",
 					answered: false,
@@ -339,7 +347,13 @@ export default function (pi: ExtensionAPI) {
 						const chosen = draft.answered && index === draft.optionIndex;
 						const prefix = selected ? theme.fg("accent", "> ") : chosen ? theme.fg("success", "✓ ") : "  ";
 						const shown = isOther && draft.written ? `${label}: ${draft.written}` : label;
-						addWrapped(prefix, theme.fg(selected || chosen ? "accent" : "text", `${index + 1}. ${shown}`));
+						const advice = question.options[index]?.recommended === true
+							? theme.fg("success", " (recommended)")
+							: "";
+						addWrapped(
+							prefix,
+							theme.fg(selected || chosen ? "accent" : "text", `${index + 1}. ${shown}`) + advice,
+						);
 						const description = question.options[index]?.description;
 						if (description) addWrapped("     ", theme.fg("muted", description));
 					});
