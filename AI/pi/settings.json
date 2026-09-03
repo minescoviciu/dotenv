@@ -18,5 +18,8 @@
     "openai-codex/gpt-5.6-terra": "high",
     "anthropic/claude-fable-5-1": "high",
     "anthropic/claude-opus-5": "high"
+  },
+  "markdown": {
+    "codeBlockIndent": ""
   }
 }
