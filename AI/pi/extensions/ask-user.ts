@@ -5,8 +5,10 @@
  * none of its own.
  *
  * One question per tab. Tab moves to the notes field, so notes cost a keypress
- * only when there is something to say. The last option is always "Other", which
- * opens an editor for an answer the model did not offer.
+ * only when there is something to say, and Enter there answers the question and
+ * moves on. The last option is always "Other", which opens an editor for an
+ * answer the model did not offer. More than one question adds a review tab that
+ * shows every answer before it goes back to the model.
  *
  * Built on examples/extensions/question.ts, which does the single-question case.
  */
@@ -97,6 +99,10 @@ export default function (pi: ExtensionAPI) {
 				let qIndex = 0;
 				let focus: "options" | "written" | "notes" = "options";
 				let cachedLines: string[] | undefined;
+				// One question needs no review page: answering it is the submit.
+				const reviewIndex = questions.length > 1 ? questions.length : -1;
+				const onReview = () => qIndex === reviewIndex;
+				const pageCount = reviewIndex === -1 ? questions.length : questions.length + 1;
 
 				const editorTheme: EditorTheme = {
 					borderColor: (s) => theme.fg("accent", s),
@@ -130,15 +136,35 @@ export default function (pi: ExtensionAPI) {
 						return;
 					}
 					if (drafts.every((draft) => draft.answered)) {
-						done(drafts);
+						if (reviewIndex === -1) {
+							done(drafts);
+							return;
+						}
+						qIndex = reviewIndex;
+						refresh();
 						return;
 					}
 					refresh();
 				};
 
 				const syncEditors = () => {
+					if (onReview()) return;
 					writtenEditor.setText(drafts[qIndex].written);
 					notesEditor.setText(drafts[qIndex].notes);
+				};
+
+				/**
+				 * Answer the current question with the highlighted option, then move on.
+				 * Other with nothing written opens the editor instead of answering.
+				 */
+				const chooseAndAdvance = () => {
+					if (drafts[qIndex].optionIndex === otherIndex(qIndex) && !drafts[qIndex].written) {
+						focus = "written";
+						writtenEditor.setText("");
+						refresh();
+						return;
+					}
+					advance();
 				};
 
 				writtenEditor.onSubmit = (value) => {
@@ -156,7 +182,7 @@ export default function (pi: ExtensionAPI) {
 				notesEditor.onSubmit = (value) => {
 					drafts[qIndex].notes = value.trim();
 					focus = "options";
-					refresh();
+					chooseAndAdvance();
 				};
 
 				const handleInput = (data: string) => {
@@ -175,6 +201,27 @@ export default function (pi: ExtensionAPI) {
 						return;
 					}
 
+					if (onReview()) {
+						if (matchesKey(data, Key.left) || matchesKey(data, Key.shift("tab"))) {
+							qIndex = (qIndex - 1 + pageCount) % pageCount;
+							syncEditors();
+							refresh();
+							return;
+						}
+						if (matchesKey(data, Key.right)) {
+							qIndex = (qIndex + 1) % pageCount;
+							syncEditors();
+							refresh();
+							return;
+						}
+						if (matchesKey(data, Key.enter) || matchesKey(data, Key.ctrl("s"))) {
+							done(drafts);
+							return;
+						}
+						if (matchesKey(data, Key.escape)) done(null);
+						return;
+					}
+
 					if (matchesKey(data, Key.up)) {
 						drafts[qIndex].optionIndex = Math.max(0, drafts[qIndex].optionIndex - 1);
 						refresh();
@@ -186,13 +233,13 @@ export default function (pi: ExtensionAPI) {
 						return;
 					}
 					if (matchesKey(data, Key.left) || matchesKey(data, Key.shift("tab"))) {
-						qIndex = (qIndex - 1 + questions.length) % questions.length;
+						qIndex = (qIndex - 1 + pageCount) % pageCount;
 						syncEditors();
 						refresh();
 						return;
 					}
 					if (matchesKey(data, Key.right)) {
-						qIndex = (qIndex + 1) % questions.length;
+						qIndex = (qIndex + 1) % pageCount;
 						syncEditors();
 						refresh();
 						return;
@@ -204,17 +251,16 @@ export default function (pi: ExtensionAPI) {
 						return;
 					}
 					if (matchesKey(data, Key.enter)) {
-						if (drafts[qIndex].optionIndex === otherIndex(qIndex)) {
-							focus = "written";
-							writtenEditor.setText(drafts[qIndex].written);
-							refresh();
-							return;
-						}
-						advance();
+						chooseAndAdvance();
 						return;
 					}
 					if (matchesKey(data, Key.ctrl("s"))) {
-						done(drafts);
+						// Show what is still blank rather than submit behind the user's back.
+						if (reviewIndex === -1) done(drafts);
+						else {
+							qIndex = reviewIndex;
+							refresh();
+						}
 						return;
 					}
 					if (matchesKey(data, Key.escape)) done(null);
@@ -239,15 +285,39 @@ export default function (pi: ExtensionAPI) {
 					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 
 					// The tab strip, one entry per question, with a tick when answered.
-					if (questions.length > 1) {
+					if (reviewIndex !== -1) {
 						const tabs = questions.map((question, index) => {
 							const label = question.header ?? `Q${index + 1}`;
 							const mark = drafts[index].answered ? "✓ " : "";
 							const text = ` ${mark}${index + 1}. ${label} `;
 							return index === qIndex ? theme.fg("accent", `[${text}]`) : theme.fg("dim", ` ${text} `);
 						});
+						const review = " Submit ";
+						tabs.push(onReview() ? theme.fg("accent", `[${review}]`) : theme.fg("dim", ` ${review} `));
 						addWrapped(" ", tabs.join(""));
 						lines.push("");
+					}
+
+					if (onReview()) {
+						const blank = drafts.filter((draft) => !draft.answered).length;
+						addWrapped(" ", theme.fg("text", "Review your answers"));
+						lines.push("");
+						questions.forEach((question, index) => {
+							const draft = drafts[index];
+							const wrote = draft.optionIndex === otherIndex(index);
+							const answer = !draft.answered
+								? theme.fg("warning", "(not answered)")
+								: theme.fg("accent", wrote ? draft.written : question.options[draft.optionIndex].label);
+							addWrapped(" ", theme.fg("muted", `${index + 1}. ${question.header ?? question.question}`));
+							addWrapped("    ", answer);
+							if (draft.notes) addWrapped("    ", theme.fg("dim", draft.notes));
+						});
+						lines.push("");
+						const warning = blank > 0 ? ` • ${blank} still blank` : "";
+						addWrapped(" ", theme.fg("dim", `Enter submit • ←→ back to a question • Esc cancel${warning}`));
+						lines.push(theme.fg("accent", "─".repeat(renderWidth)));
+						cachedLines = lines;
+						return lines;
 					}
 
 					const question = questions[qIndex];
@@ -285,10 +355,12 @@ export default function (pi: ExtensionAPI) {
 					lines.push("");
 					const hint =
 						focus === "options"
-							? questions.length > 1
-								? "↑↓ choose • Enter select • Tab notes • ←→ question • Ctrl+S submit • Esc cancel"
+							? reviewIndex !== -1
+								? "↑↓ choose • Enter select • Tab notes • ←→ question • Ctrl+S review • Esc cancel"
 								: "↑↓ choose • Enter select • Tab notes • Esc cancel"
-							: "Enter done • Esc back to options";
+							: focus === "notes"
+								? "Enter answer and continue • Tab or Esc back to options"
+								: "Enter submit • Esc back to options";
 					addWrapped(" ", theme.fg("dim", hint));
 					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 
