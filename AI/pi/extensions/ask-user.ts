@@ -38,6 +38,8 @@ const AskUserParams = Type.Object({
 
 interface AnswerRecord {
 	question: string;
+	/** Short tab label, when the model gave one. Shown with the answer. */
+	header?: string;
 	answer: string | null;
 	written: boolean;
 	notes?: string;
@@ -80,7 +82,12 @@ export default function (pi: ExtensionAPI) {
 			const fail = (text: string): { content: [{ type: "text"; text: string }]; details: AskUserDetails } => ({
 				content: [{ type: "text", text }],
 				details: {
-					answers: questions.map((q) => ({ question: q.question, answer: null, written: false })),
+					answers: questions.map((q) => ({
+						question: q.question,
+						...(q.header ? { header: q.header } : {}),
+						answer: null,
+						written: false,
+					})),
 					cancelled: true,
 				},
 			});
@@ -385,6 +392,7 @@ export default function (pi: ExtensionAPI) {
 				const answer = !draft.answered ? null : wrote ? draft.written : question.options[draft.optionIndex].label;
 				return {
 					question: question.question,
+					...(question.header ? { header: question.header } : {}),
 					answer: answer || null,
 					written: wrote,
 					...(draft.notes ? { notes: draft.notes } : {}),
@@ -413,14 +421,20 @@ export default function (pi: ExtensionAPI) {
 			const details = result.details as AskUserDetails | undefined;
 			if (!details) return new Text("", 0, 0);
 			if (details.cancelled) return new Text(theme.fg("warning", "Dismissed"), 0, 0);
-			const text = details.answers
-				.map((record) => {
-					const answer = record.answer ?? theme.fg("warning", "(not answered)");
-					const notes = record.notes ? theme.fg("muted", ` — ${record.notes}`) : "";
-					return `${theme.fg("success", "✓ ")}${theme.fg("accent", answer)}${notes}`;
-				})
-				.join("\n");
-			return new Text(text, 0, 0);
+			const single = details.answers.length === 1;
+			const lines = details.answers.flatMap((record) => {
+				const asked = record.header ?? record.question;
+				const mark = record.answer === null ? theme.fg("warning", "· ") : theme.fg("success", "✓ ");
+				const answer =
+					record.answer === null ? theme.fg("warning", "(not answered)") : theme.fg("accent", record.answer);
+				// One question reads better as question above answer than on one line.
+				const rows = single
+					? [`${theme.fg("muted", asked)}`, `${mark}${answer}`]
+					: [`${mark}${theme.fg("muted", `${asked}: `)}${answer}`];
+				if (record.notes) rows.push(theme.fg("dim", `    ${record.notes}`));
+				return rows;
+			});
+			return new Text(lines.join("\n"), 0, 0);
 		},
 	});
 }
