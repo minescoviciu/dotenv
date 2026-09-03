@@ -16,7 +16,7 @@
  * copies the code and nothing else.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -160,10 +160,11 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				lines.push(rule);
-				lines.push(theme.fg("dim", " n/j next · p/k prev · g/G first/last · ↑↓ scroll · Enter or y copy and close · Esc quit"));
+				lines.push(theme.fg("dim", " n/p block · g/G first/last · ↑↓ scroll · Enter copy · Esc quit"));
 				lines.push(rule);
-				cachedLines = lines;
-				return lines;
+				// pi rejects any line wider than the terminal, so clip every one.
+				cachedLines = lines.map((line) => truncateToWidth(line, renderWidth));
+				return cachedLines;
 			};
 
 			return {
@@ -176,7 +177,8 @@ export default function (pi: ExtensionAPI) {
 		});
 	};
 
-	pi.registerCommand("copy", {
+	// Not "copy": pi has a built-in /copy and skips a clashing name.
+	pi.registerCommand("yank", {
 		description: "Step through the code blocks and copy one to the tmux buffer",
 		handler: async (_args, ctx) => copyMode(ctx),
 	});
