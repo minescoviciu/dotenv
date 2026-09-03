@@ -176,12 +176,24 @@ export default function (pi: ExtensionAPI) {
 		requestRender?.();
 	});
 
-	// Groundwork for the quota bars. Records the rate-limit headers only.
-	pi.on("after_provider_response", (event) => {
+	// Groundwork for the quota bars. Records the rate-limit headers, plus the
+	// full header set of the first response, since a provider that reports
+	// quota under some other name is invisible to the filter.
+	let headersLogged = false;
+	pi.on("after_provider_response", (event, ctx) => {
 		const limits = Object.entries(event.headers).filter(([key]) => key.toLowerCase().includes("ratelimit"));
-		if (limits.length === 0) return;
+		const first = !headersLogged;
+		headersLogged = true;
+		if (limits.length === 0 && !first) return;
+		const record = {
+			provider: ctx.model?.provider,
+			model: ctx.model?.id,
+			status: event.status,
+			limits: Object.fromEntries(limits),
+			...(first ? { allHeaders: event.headers } : {}),
+		};
 		try {
-			appendFileSync(DEBUG_FILE, `${JSON.stringify(Object.fromEntries(limits))}\n`);
+			appendFileSync(DEBUG_FILE, `${JSON.stringify(record)}\n`);
 		} catch {
 			// A statusline must never break a turn.
 		}
