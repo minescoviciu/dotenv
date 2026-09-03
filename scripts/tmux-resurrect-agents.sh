@@ -16,10 +16,12 @@
 #                                     AI/claude-assets/session-record-hook.sh
 #   codex   ->  codex resume <id>     id of the newest session recorded for that
 #                                     directory in ~/.codex/sessions
+#   pi      ->  pi --session <id>     id from the same map file, written by the
+#                                     extension in AI/pi/extensions/tmux-session.ts
 #
 # A command that already resumes something is left alone, so an id the user
 # typed is never traded for a guess. With no id at all the pane falls back to
-# `claude --continue` or `codex resume --last`.
+# `claude --continue`, `codex resume --last` or `pi --continue`.
 
 set -u
 
@@ -33,7 +35,7 @@ pane_argv() {
 }
 
 already_resumes() {
-    [[ "$1" =~ (^|[[:space:]])(-r|--resume|-c|--continue|resume)([[:space:]]|$) ]]
+    [[ "$1" =~ (^|[[:space:]])(-r|--resume|-c|--continue|resume|--session)([[:space:]]|$) ]]
 }
 
 # Session recorded for this pane, if its transcript is still there and was
@@ -53,6 +55,28 @@ claude_command() {
     fi
 
     already_resumes "$argv" || echo "claude --continue"
+}
+
+# Same map file as claude, written by the pi extension. pi stores its sessions
+# in a directory named after the cwd, so the path itself proves the session
+# belongs to this directory and no transcript needs reading.
+pi_command() {
+    local pane_id="$1" dir="$2" argv="$3"
+    local map_file="/tmp/tmux-agent-session-${pane_id#%}" session="" key transcript
+
+    [[ -r "$map_file" ]] && read -r session < "$map_file"
+
+    if [[ -n "$session" ]]; then
+        key="--${dir#/}--"
+        key="${key//\//-}"
+        transcript=$(compgen -G "$HOME/.pi/agent/sessions/$key/*_${session}.jsonl" | head -1)
+        if [[ -n "$transcript" ]]; then
+            echo "pi --session $session"
+            return
+        fi
+    fi
+
+    already_resumes "$argv" || echo "pi --continue"
 }
 
 # Codex records the session id and the directory in the first line of the
@@ -83,6 +107,7 @@ while IFS=$'\t' read -r session window pane pane_id pane_pid command dir; do
     case "$command" in
         claude) command=$(claude_command "$pane_id" "$dir" "$(pane_argv "$pane_pid")") ;;
         codex)  command=$(codex_command "$dir" "$(pane_argv "$pane_pid")") ;;
+        pi)     command=$(pi_command "$pane_id" "$dir" "$(pane_argv "$pane_pid")") ;;
         *)      continue ;;
     esac
     [[ -n "$command" ]] || continue
