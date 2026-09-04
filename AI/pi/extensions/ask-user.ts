@@ -92,7 +92,11 @@ export default function (pi: ExtensionAPI) {
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const questions = params.questions.slice(0, MAX_QUESTIONS);
-			const fail = (text: string): { content: [{ type: "text"; text: string }]; details: AskUserDetails } => ({
+			/** terminate stops the agent after this call, so the user types next. */
+			const fail = (
+				text: string,
+				terminate = false,
+			): { content: [{ type: "text"; text: string }]; details: AskUserDetails; terminate?: boolean } => ({
 				content: [{ type: "text", text }],
 				details: {
 					answers: questions.map((q) => ({
@@ -103,6 +107,7 @@ export default function (pi: ExtensionAPI) {
 					})),
 					cancelled: true,
 				},
+				...(terminate ? { terminate: true } : {}),
 			});
 
 			if (ctx.mode !== "tui") return fail("Error: ask_user needs the interactive TUI.");
@@ -191,20 +196,23 @@ export default function (pi: ExtensionAPI) {
 					advance();
 				};
 
-				writtenEditor.onSubmit = (value) => {
-					const text = value.trim();
+				/** Take what is in the answer editor, then move on. */
+				const commitWritten = () => {
+					const text = writtenEditor.getText().trim();
+					drafts[qIndex].written = text;
 					if (!text) {
 						focus = "options";
 						refresh();
 						return;
 					}
-					drafts[qIndex].written = text;
 					drafts[qIndex].optionIndex = otherIndex(qIndex);
+					focus = "options";
 					advance();
 				};
 
-				notesEditor.onSubmit = (value) => {
-					drafts[qIndex].notes = value.trim();
+				/** Take what is in the notes editor, then answer and move on. */
+				const commitNotes = () => {
+					drafts[qIndex].notes = notesEditor.getText().trim();
 					focus = "options";
 					chooseAndAdvance();
 				};
@@ -212,6 +220,11 @@ export default function (pi: ExtensionAPI) {
 				const handleInput = (data: string) => {
 					if (focus === "written" || focus === "notes") {
 						const editor = focus === "written" ? writtenEditor : notesEditor;
+						if (matchesKey(data, Key.enter)) {
+							if (focus === "notes") commitNotes();
+							else commitWritten();
+							return;
+						}
 						if (matchesKey(data, Key.escape) || matchesKey(data, Key.tab)) {
 							// Keep what was typed. Escape leaves the field, never the dialog.
 							if (focus === "notes") drafts[qIndex].notes = editor.getText().trim();
@@ -408,7 +421,9 @@ export default function (pi: ExtensionAPI) {
 				};
 			});
 
-			if (!result) return fail("The user dismissed the questions. Do not ask them again.");
+			if (!result) {
+				return fail("The user dismissed the questions and will say what to do next. Stop here.", true);
+			}
 
 			const answers: AnswerRecord[] = questions.map((question, index) => {
 				const draft = result[index];
