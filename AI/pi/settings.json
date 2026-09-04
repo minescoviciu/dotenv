@@ -1,5 +1,5 @@
 {
-  "theme": "dn-dark",
+  "theme": "mocha",
   "doubleEscapeAction": "fork",
   "lastChangelogVersion": "0.84.4",
   "defaultProvider": "openai-codex",
