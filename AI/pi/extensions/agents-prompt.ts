@@ -9,11 +9,35 @@
  * otherwise, and it then invented an agent name that does not exist.
  *
  * Discovery runs per turn, so an edit under AI/pi/agents shows up at once.
+ *
+ * It also keeps Jira work in the jira subagent: the system prompt says to
+ * delegate, and a tool_call hook blocks a twg command in this session so the
+ * rule holds when the model forgets it. The block applies only in the TUI. A
+ * subagent runs with --mode json, so the jira agent itself keeps its CLI.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { discoverAgents } from "./subagent/agents.ts";
 
+/** A twg call, however it is spelled: bare, absolute, or after a cd. */
+const TWG = /(^|[\s;&|(])(\S*\/)?twg(\s|$)/;
+
 export default function (pi: ExtensionAPI) {
+	pi.on("tool_call", (event, ctx) => {
+		// Only this session. A subagent runs headless, and the jira agent needs twg.
+		// Separate checks: a union in one condition does not narrow the event.
+		if (ctx.mode !== "tui") return;
+		if (event.toolName !== "bash") return;
+		// The typebox Static<> for the bash input resolves to unknown here.
+		const command = String((event.input as { command?: unknown }).command ?? "");
+		if (!TWG.test(command)) return;
+		return {
+			block: true,
+			reason:
+				"Jira work belongs to the jira subagent. Call the subagent tool with " +
+				'agent "jira" and this search as the task, rather than running twg here.',
+		};
+	});
+
 	pi.on("before_agent_start", (event, ctx) => {
 		const agents = discoverAgents(ctx.cwd, "user").agents;
 		if (agents.length === 0) return;
@@ -35,6 +59,11 @@ export default function (pi: ExtensionAPI) {
 				"Call the subagent tool with one of these names. Do not look for agent",
 				"definitions on disk: the directory is a symlink and a plain `find` reports",
 				"nothing. This list is rebuilt every turn, so it is the current one.",
+				"",
+				"Jira and Atlassian work goes to the `jira` agent, always. It owns the twg",
+				"CLI, the saved filters and the team context, so never run twg here and never",
+				"read Jira another way. Give it the search as the task and use what it",
+				"reports.",
 			].join("\n"),
 		};
 	});
