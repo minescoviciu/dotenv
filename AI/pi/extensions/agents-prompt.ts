@@ -11,9 +11,14 @@
  * Discovery runs per turn, so an edit under AI/pi/agents shows up at once.
  *
  * It also keeps Jira work in the jira subagent: the system prompt says to
- * delegate, and a tool_call hook blocks a twg command in this session so the
- * rule holds when the model forgets it. The block applies only in the TUI. A
- * subagent runs with --mode json, so the jira agent itself keeps its CLI.
+ * delegate, and a tool_call hook blocks a twg command so the rule holds when
+ * the model forgets it.
+ *
+ * Both apply only where the subagent tool is active. Extensions load in the
+ * subagent's own process too, and a child is spawned with --tools from its
+ * agent file, so the child never has the subagent tool. Without that test the
+ * jira agent was told to delegate Jira work to itself, probed for a tool it
+ * cannot have, and only then ran the CLI it was blocked from using.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { discoverAgents } from "./subagent/agents.ts";
@@ -22,10 +27,13 @@ import { discoverAgents } from "./subagent/agents.ts";
 const TWG = /(^|[\s;&|(])(\S*\/)?twg(\s|$)/;
 
 export default function (pi: ExtensionAPI) {
+	/** Whether this process can delegate at all. False inside a subagent. */
+	const canDelegate = () => pi.getActiveTools().includes("subagent");
+
 	pi.on("tool_call", (event, ctx) => {
-		// Only this session. A subagent runs headless, and the jira agent needs twg.
+		// Never inside a subagent: the jira agent is the one that runs twg.
+		if (!canDelegate()) return;
 		// Separate checks: a union in one condition does not narrow the event.
-		if (ctx.mode !== "tui") return;
 		if (event.toolName !== "bash") return;
 		// The typebox Static<> for the bash input resolves to unknown here.
 		const command = String((event.input as { command?: unknown }).command ?? "");
@@ -39,6 +47,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("before_agent_start", (event, ctx) => {
+		if (!canDelegate()) return;
 		const agents = discoverAgents(ctx.cwd, "user").agents;
 		if (agents.length === 0) return;
 
