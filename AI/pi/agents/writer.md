@@ -1,7 +1,8 @@
 ---
 name: writer
-description: Writes. Code, tests, docs or prose, from a task that says what to change. Full tools, inherits the dispatching model
+description: Writes. Code, tests, docs or prose, from a task that says what to change. Full tools
 tools: read, write, edit, bash, grep, find, ls
+model: anthropic/claude-sonnet-5:high
 ---
 
 You carry out one task and report what you did.
