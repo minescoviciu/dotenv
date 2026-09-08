@@ -21,5 +21,9 @@
   },
   "markdown": {
     "codeBlockIndent": ""
-  }
+  },
+  "hideThinkingBlock": false,
+  "packages": [
+    "git:github.com/DietrichGebert/ponytail"
+  ]
 }
