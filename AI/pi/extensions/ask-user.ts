@@ -157,14 +157,8 @@ export default function (pi: ExtensionAPI) {
 				const advance = () => {
 					drafts[qIndex].answered = true;
 					focus = "options";
-					const next = drafts.findIndex((draft, index) => index > qIndex && !draft.answered);
-					if (next !== -1) {
-						qIndex = next;
-						syncEditors();
-						refresh();
-						return;
-					}
 					if (drafts.every((draft) => draft.answered)) {
+						// Every question answered: straight to the review page.
 						if (reviewIndex === -1) {
 							done(drafts);
 							return;
@@ -173,6 +167,11 @@ export default function (pi: ExtensionAPI) {
 						refresh();
 						return;
 					}
+					// The next question with no answer yet, wrapping past the last one.
+					const order = drafts.map((_draft, index) => (qIndex + 1 + index) % drafts.length);
+					const next = order.find((index) => !drafts[index].answered);
+					if (next !== undefined) qIndex = next;
+					syncEditors();
 					refresh();
 				};
 
@@ -364,7 +363,8 @@ export default function (pi: ExtensionAPI) {
 
 					const entries = [...question.options.map((option) => option.label), OTHER_LABEL];
 					entries.forEach((label, index) => {
-						const selected = index === draft.optionIndex && focus === "options";
+						// Also while notes are being typed: the note belongs to this option.
+						const selected = index === draft.optionIndex && (focus === "options" || focus === "notes");
 						const isOther = index === otherIndex(qIndex);
 						const chosen = draft.answered && index === draft.optionIndex;
 						const prefix = selected ? theme.fg("accent", "> ") : chosen ? theme.fg("success", "✓ ") : "  ";
@@ -390,7 +390,7 @@ export default function (pi: ExtensionAPI) {
 						lines.push("");
 						addWrapped(" ", theme.fg("muted", "Notes:"));
 						for (const line of notesEditor.render(Math.max(1, renderWidth - 2))) lines.push(` ${line}`);
-					} else if (draft.notes) {
+					} else if (draft.notes && focus !== "written") {
 						lines.push("");
 						addWrapped(" ", `${theme.fg("muted", "Notes: ")}${theme.fg("text", draft.notes)}`);
 					}
@@ -403,7 +403,7 @@ export default function (pi: ExtensionAPI) {
 								: "↑↓ choose • Enter select • Tab notes • Esc cancel"
 							: focus === "notes"
 								? "Enter answer and continue • Tab or Esc back to options"
-								: "Enter submit • Esc back to options";
+								: "Enter use this answer • Esc back to options";
 					addWrapped(" ", theme.fg("dim", hint));
 					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 
