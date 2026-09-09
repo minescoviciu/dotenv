@@ -24,6 +24,6 @@
   },
   "hideThinkingBlock": false,
   "packages": [
-    "git:github.com/DietrichGebert/ponytail"
+    "npm:pi-web-extension"
   ]
 }
