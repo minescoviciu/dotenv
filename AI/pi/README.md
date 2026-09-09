@@ -36,7 +36,7 @@ pi list                   # what is installed
 
 Installed packages:
 
-- `git:github.com/DietrichGebert/ponytail`
+- `npm:pi-web-extension` -- the `websearch` and `webfetch` tools, keyless
 
 `pi install <source>` adds a package to `settings.json`, which means the repo
 records it. `pi remove <source>` takes it out again.
