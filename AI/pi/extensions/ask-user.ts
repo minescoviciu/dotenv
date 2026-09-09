@@ -80,7 +80,7 @@ export default function (pi: ExtensionAPI) {
 			"request would lead to materially different work, and the repository cannot settle it.",
 		promptSnippet: "ask_user - put decisions that are the user's to make to them as multiple-choice questions.",
 		promptGuidelines: [
-			"Ask through ask_user rather than in prose, including for open requirements.",
+			"When you ask a question, ask it through ask_user rather than in prose, open requirements included.",
 			"Offer two to four concrete options per question and say what each one implies.",
 			"Set recommended on the option you would pick when you have a view, and say why in its description.",
 			"Group the questions of one decision into a single ask_user call.",
