@@ -84,6 +84,7 @@ link "$CWD/AI/AGENTS.md"            ~/.pi/agent/AGENTS.md             "pi AGENTS
 link "$CWD/AI/pi/extensions"        ~/.pi/agent/extensions            "pi extensions"
 link "$CWD/AI/pi/themes"            ~/.pi/agent/themes                "pi themes"
 link "$CWD/AI/pi/agents"            ~/.pi/agent/agents                "pi subagents"
+link "$CWD/AI/skills"               ~/.pi/agent/skills                "pi skills"
 
 # macOS-only targets. On Linux these paths do not exist and every one of them
 # used to fail noisily on each run.
