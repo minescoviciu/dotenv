@@ -3,6 +3,7 @@
  *
  * The pane drops a note as a file, this extension stages it in pi's editor with
  * pasteToEditor, and you press Enter yourself. Nothing is sent on your behalf.
+ * One note per pane: quitting the editor stages it and closes the pane.
  *
  * A watched directory rather than a FIFO: a FIFO read blocks until a writer
  * appears and ends when it leaves, so it needs a reopen loop and tolerates one

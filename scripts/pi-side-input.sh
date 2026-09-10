@@ -10,14 +10,16 @@
 # Bound to prefix + P in tmux.conf. Runs itself again inside the new pane with
 # --editor, so the loop and the placement live in one file.
 #
-# Which side: a cell is about twice as tall as it is wide, so the pane's shape
-# is width/2 against height. Wider than tall splits to the right, taller splits
-# below, and a square pane splits right.
+# Which side: to the right only when both panes keep a usable width, otherwise
+# below. Comparing the shape alone is not enough -- a 140x68 pane looks wide but
+# splitting it sideways leaves two 70-column panes, too narrow to read a
+# transcript or write a prompt in.
 
 set -u
 
-CELL_ASPECT=2
-SIZE=40%
+SIZE=40
+MIN_EDIT_COLS=60
+MIN_MAIN_COLS=100
 ROOT="${TMPDIR:-/tmp}/pi-side-input"
 
 # ── The pane the notes are written in ──────────────────────────────────────
@@ -27,17 +29,13 @@ if [ "${1:-}" = "--editor" ]; then
     note=$(mktemp "${TMPDIR:-/tmp}/pi-note-XXXXXX.md")
     trap 'rm -f "$note"' EXIT
 
-    printf '\033[2mWrite the prompt, save and quit to stage it in pi. Save an empty file to close this pane.\033[0m\n'
-    while :; do
-        : > "$note"
-        $editor "$note" || break
-        # An empty note is how you leave.
-        [ -s "$note" ] || break
+    printf '\033[2mWrite the prompt. Quitting the editor stages it in pi and closes this pane.\033[0m\n'
+    $editor "$note"
+    # An empty file stages nothing, which is how you cancel.
+    if [ -s "$note" ]; then
         stamp=$(date +%s%N)
-        cp "$note" "$drop/note-$stamp.tmp" || break
-        mv "$drop/note-$stamp.tmp" "$drop/note-$stamp.md" || break
-        printf '\033[2mStaged. Write another, or save an empty file to close.\033[0m\n'
-    done
+        cp "$note" "$drop/note-$stamp.tmp" && mv "$drop/note-$stamp.tmp" "$drop/note-$stamp.md"
+    fi
     exit 0
 fi
 
@@ -81,11 +79,13 @@ if [ -n "$existing" ]; then
 fi
 
 read -r width height < <(tmux display -p -t "$target" '#{pane_width} #{pane_height}')
-if [ $(( width / CELL_ASPECT )) -ge "$height" ]; then
-    direction=-h      # wider than tall: write on the right
+edit_cols=$(( width * SIZE / 100 ))
+main_cols=$(( width - edit_cols ))
+if [ "$edit_cols" -ge "$MIN_EDIT_COLS" ] && [ "$main_cols" -ge "$MIN_MAIN_COLS" ]; then
+    direction=-h      # both panes stay wide enough: write on the right
 else
-    direction=-v      # taller than wide: write below
+    direction=-v      # too narrow to divide sideways: write below
 fi
 
-tmux split-window "$direction" -l "$SIZE" -t "$target" \
+tmux split-window "$direction" -l "$SIZE%" -t "$target" \
     "$HOME/.config/scripts/pi-side-input.sh --editor '$drop'"
