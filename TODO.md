@@ -39,3 +39,29 @@ problem.
 
 Open question: whether the port should be reachable from the laptop directly, or
 only through an `ssh -L` line kept in `~/.ssh/config`.
+
+## tmux_bash, for long-running jobs only
+
+A first attempt ran every command in a pane and was dropped: too much churn for
+`cat` and `git status`, and a pane per call is noise. The idea worth keeping is
+narrower.
+
+Use it only for a process that outlives the tool call -- a dev server, a
+watcher, a long build the agent starts and then wants to keep talking about.
+For those, a pane is the right home: the process keeps running when the call
+returns, and the output stays readable.
+
+Shape to try:
+
+- The pane opens beside the pi pane, placed by the rule in
+  `scripts/pi-side-input.sh` (shape first, column floors as a guard), so a
+  server sits next to the conversation about it.
+- The tool returns at once with the pane id and the log path, rather than
+  waiting for a process that never exits.
+- A second tool, or an argument, reads the log since the last read, so the agent
+  can check on the server without re-running it.
+- Stopping it is explicit: a `stop` argument, or the user pressing Ctrl+C in the
+  pane. Nothing kills a server behind the user's back.
+
+Keep the plain `bash` tool for everything else. The mistake the first time was
+routing all commands through tmux.
