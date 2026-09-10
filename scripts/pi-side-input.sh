@@ -10,16 +10,21 @@
 # Bound to prefix + P in tmux.conf. Runs itself again inside the new pane with
 # --editor, so the loop and the placement live in one file.
 #
-# Which side: to the right only when both panes keep a usable width, otherwise
-# below. Comparing the shape alone is not enough -- a 140x68 pane looks wide but
-# splitting it sideways leaves two 70-column panes, too narrow to read a
-# transcript or write a prompt in.
+# Which side: the pane's shape on screen decides. A cell is about twice as tall
+# as it is wide, so the shape is width against height*CELL_ASPECT. Wider than
+# tall, or square, splits to the right; taller splits below.
+#
+# The column floors are a guard, not the rule: they only catch a pane so narrow
+# that neither half could hold text. A 140x34 pane is 2:1 on screen, so it
+# splits right and the editor gets 56 columns -- better than the 13 rows a
+# sideways-shaped pane would give it if it split below.
 
 set -u
 
+CELL_ASPECT=2
 SIZE=40
-MIN_EDIT_COLS=60
-MIN_MAIN_COLS=100
+MIN_EDIT_COLS=40
+MIN_MAIN_COLS=60
 ROOT="${TMPDIR:-/tmp}/pi-side-input"
 
 # ── The pane the notes are written in ──────────────────────────────────────
@@ -81,10 +86,12 @@ fi
 read -r width height < <(tmux display -p -t "$target" '#{pane_width} #{pane_height}')
 edit_cols=$(( width * SIZE / 100 ))
 main_cols=$(( width - edit_cols ))
-if [ "$edit_cols" -ge "$MIN_EDIT_COLS" ] && [ "$main_cols" -ge "$MIN_MAIN_COLS" ]; then
-    direction=-h      # both panes stay wide enough: write on the right
+if [ "$width" -ge $(( height * CELL_ASPECT )) ] &&
+   [ "$edit_cols" -ge "$MIN_EDIT_COLS" ] &&
+   [ "$main_cols" -ge "$MIN_MAIN_COLS" ]; then
+    direction=-h      # wider than tall on screen: write on the right
 else
-    direction=-v      # too narrow to divide sideways: write below
+    direction=-v      # taller than wide, or too narrow to divide: write below
 fi
 
 tmux split-window "$direction" -l "$SIZE%" -t "$target" \
