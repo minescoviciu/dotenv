@@ -12,7 +12,7 @@
  * The note is written as `<name>.tmp` and moved to `<name>.md` in the same
  * directory, so this side never reads half a file.
  *
- * scripts/pi-side-input.sh opens the pane. `tmux` prefix + i is bound to it.
+ * scripts/pi-side-input.sh opens the pane. `tmux` prefix + P is bound to it.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, watch } from "node:fs";

@@ -7,7 +7,7 @@
 # AI/pi/extensions/side-input.ts stages the text in pi's editor, where it waits
 # for you to press Enter. Nothing is sent for you.
 #
-# Bound to prefix + i in tmux.conf. Runs itself again inside the new pane with
+# Bound to prefix + P in tmux.conf. Runs itself again inside the new pane with
 # --editor, so the loop and the placement live in one file.
 #
 # Which side: a cell is about twice as tall as it is wide, so the pane's shape
