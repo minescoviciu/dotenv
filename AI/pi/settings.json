@@ -1,7 +1,7 @@
 {
   "theme": "mocha",
   "doubleEscapeAction": "fork",
-  "lastChangelogVersion": "0.84.4",
+  "lastChangelogVersion": "0.85.1",
   "defaultProvider": "openai-codex",
   "defaultModel": "gpt-5.6-sol",
   "defaultThinkingLevel": "high",
