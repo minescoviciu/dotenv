@@ -16,7 +16,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { BLUE, DIM, GREEN, LAVENDER, MAUVE, RED, RESET, TEAL, TEXT, YELLOW } from "./lib/colors.ts";
-import { tokens as formatTokens } from "./lib/format.ts";
+import { duration, tokens as formatTokens } from "./lib/format.ts";
 
 const DEBUG_FILE = "/tmp/pi-statusline-ratelimit.jsonl";
 
@@ -30,6 +30,9 @@ type UsageLike = {
 };
 
 let lastResponse: string | undefined;
+/** How long the last run took, on the clock the working line runs. */
+let lastTook: string | undefined;
+let runStartedAt: number | undefined;
 
 function tokenColor(percent: number): string {
 	if (percent > 80) return RED;
@@ -78,7 +81,10 @@ function lines(ctx: ExtensionContext, branch: string | null | undefined): string
 		line1 += `${SEP}${tokenColor(percent)}${percent}%${RESET}`;
 		line1 += ` ${DIM}(${usage.tokens.toLocaleString("en-US")})${RESET} ${TEXT}used${RESET}`;
 	}
-	if (lastResponse) line1 += `${SEP}${LAVENDER}last ${lastResponse}${RESET}`;
+	if (lastResponse) {
+		const took = lastTook ? `${DIM} in ${lastTook}${RESET}` : "";
+		line1 += `${SEP}${LAVENDER}last ${lastResponse}${RESET}${took}`;
+	}
 
 	// Line 2: working directory, git branch, and the session cost.
 	let line2 = `${TEAL}${shortenPath(ctx.cwd)}${RESET}`;
@@ -167,8 +173,25 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("thinking_level_select", () => requestRender?.());
 
-	pi.on("agent_end", (_event, ctx) => {
+	pi.on("agent_start", (_event, ctx) => {
+		runStartedAt = Date.now();
+		install(ctx);
+	});
+
+	/**
+	 * agent_settled, not agent_end: a run can retry, compact or pick up a queued
+	 * follow-up after the model stops, and the total is what took your time.
+	 * Same bracket as the clock in the working line, so the two agree.
+	 */
+	pi.on("agent_settled", (_event, ctx) => {
 		lastResponse = new Date().toTimeString().slice(0, 5);
+		if (runStartedAt !== undefined) lastTook = duration(Date.now() - runStartedAt);
+		runStartedAt = undefined;
+		install(ctx);
+		requestRender?.();
+	});
+
+	pi.on("agent_end", (_event, ctx) => {
 		install(ctx);
 		requestRender?.();
 	});
