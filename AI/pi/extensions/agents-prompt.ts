@@ -14,9 +14,9 @@
  * delegate, and a tool_call hook blocks a twg command so the rule holds when
  * the model forgets it.
  *
- * Both apply only where the subagent tool is active. Extensions load in the
+ * Both apply only where subagent_start is active. Extensions load in the
  * subagent's own process too, and a child is spawned with --tools from its
- * agent file, so the child never has the subagent tool. Without that test the
+ * agent file, so the child never has that tool. Without that test the
  * jira agent was told to delegate Jira work to itself, probed for a tool it
  * cannot have, and only then ran the CLI it was blocked from using.
  */
@@ -28,7 +28,7 @@ const TWG = /(^|[\s;&|(])(\S*\/)?twg(\s|$)/;
 
 export default function (pi: ExtensionAPI) {
 	/** Whether this process can delegate at all. False inside a subagent. */
-	const canDelegate = () => pi.getActiveTools().includes("subagent");
+	const canDelegate = () => pi.getActiveTools().includes("subagent_start");
 
 	pi.on("tool_call", (event, ctx) => {
 		// Never inside a subagent: the jira agent is the one that runs twg.
@@ -41,7 +41,7 @@ export default function (pi: ExtensionAPI) {
 		return {
 			block: true,
 			reason:
-				"Jira work belongs to the jira subagent. Call the subagent tool with " +
+				"Jira work belongs to the jira subagent. Dispatch subagent_start with " +
 				'agent "jira" and this search as the task, rather than running twg here.',
 		};
 	});
@@ -61,18 +61,18 @@ export default function (pi: ExtensionAPI) {
 			systemPrompt: [
 				event.systemPrompt,
 				"",
-				"## Subagents available to the subagent tool",
+				"## Subagents available to subagent_start",
 				"",
 				...rows,
 				"",
-				"Call the subagent tool with one of these names. Do not look for agent",
+				"Dispatch one of these names with subagent_start. Do not look for agent",
 				"definitions on disk: the directory is a symlink and a plain `find` reports",
 				"nothing. This list is rebuilt every turn, so it is the current one.",
 				"",
 				"Jira and Atlassian work goes to the `jira` agent, always. It owns the twg",
 				"CLI, the saved filters and the team context, so never run twg here and never",
-				"read Jira another way. Give it the search as the task and use what it",
-				"reports.",
+				"read Jira another way. Give it the search as the task and read what comes",
+				"back when it finishes.",
 			].join("\n"),
 		};
 	});
