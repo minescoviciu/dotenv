@@ -1,11 +1,13 @@
 /**
  * /subagent-log: read back what a subagent did, in an overlay.
  *
- * The subagent tool keeps the child's whole transcript on its result, under
- * details.results[].messages, and the parent session file keeps that. So a run
- * can be replayed long after the collapsed view in the transcript scrolled
- * away, and reading it disturbs nothing: the overlay draws over the session and
- * leaves when you close it.
+ * subagent-async.ts writes each finished run to the session as a `subagent-run`
+ * custom entry holding the child's whole transcript. Older sessions carry the
+ * same thing on the result of the blocking `subagent` tool, under
+ * details.results[], and both are read here. So a run can be replayed long
+ * after the collapsed view in the transcript scrolled away, and reading it
+ * disturbs nothing: the overlay draws over the session and leaves when you
+ * close it.
  *
  * A child runs with --no-session, so this record is the only copy.
  */
@@ -52,6 +54,13 @@ interface Run {
 function runsFrom(ctx: ExtensionContext): Run[] {
 	const runs: Run[] = [];
 	for (const entry of ctx.sessionManager.getBranch()) {
+		// A run dispatched with subagent_start records itself.
+		if (entry.type === "custom") {
+			const custom = entry as unknown as { customType?: string; data?: Run };
+			if (custom.customType === "subagent-run" && custom.data) runs.push(custom.data);
+			continue;
+		}
+		// A run from the blocking tool, in a session old enough to have one.
 		if (entry.type !== "message") continue;
 		const message = entry.message as unknown as { role?: string; toolName?: string; details?: unknown };
 		if (message.role !== "toolResult" || message.toolName !== "subagent") continue;
