@@ -11,6 +11,10 @@
  * same agent files, same per-agent model -- so an agent behaves the same
  * whichever way it is dispatched. A child cannot dispatch further work: its
  * --tools list comes from its agent file, and none of ours names these tools.
+ *
+ * Each finished run is written to the session as a `subagent-run` custom entry
+ * holding the child's whole transcript, which /subagent-log reads back. A
+ * custom entry never joins the LLM context, so the record costs no tokens.
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
@@ -53,6 +57,9 @@ interface Job {
 	stderr: string;
 	usage?: Usage;
 	tmpDir?: string;
+	exitCode?: number;
+	/** The child's own messages, as it reports them when it ends. */
+	messages?: unknown[];
 }
 
 const StartParams = Type.Object({
@@ -119,6 +126,22 @@ export default function (pi: ExtensionAPI) {
 			clearInterval(timer);
 			timer = undefined;
 		}
+	};
+
+	/** Keep the run where /subagent-log looks for it. */
+	const record = (job: Job) => {
+		pi.appendEntry("subagent-run", {
+			agent: job.agent,
+			model: job.model,
+			task: job.task,
+			exitCode: job.exitCode ?? (job.status === "done" ? 0 : 1),
+			stopReason: job.status,
+			stderr: job.stderr,
+			usage: job.usage,
+			messages: job.messages ?? [],
+			handle: job.id,
+			seconds: (job.finishedAt ?? Date.now()) - job.startedAt,
+		});
 	};
 
 	/** Hand the finished run to the model, which wakes it. */
@@ -192,6 +215,7 @@ export default function (pi: ExtensionAPI) {
 						type?: string;
 						usage?: Partial<Usage> & { cost?: { total?: number } };
 						message?: { content?: { type?: string; text?: string; name?: string }[] };
+						messages?: unknown[];
 					};
 					if (event.usage) {
 						job.usage = {
@@ -201,6 +225,7 @@ export default function (pi: ExtensionAPI) {
 							turns: job.usage?.turns ?? 0,
 						};
 					}
+					if (event.type === "agent_end" && Array.isArray(event.messages)) job.messages = event.messages;
 					if (event.type === "message_end" || event.type === "turn_end") {
 						for (const part of event.message?.content ?? []) {
 							if (part.type === "text" && part.text) job.text = part.text;
@@ -219,6 +244,7 @@ export default function (pi: ExtensionAPI) {
 		});
 		proc.on("close", (code) => {
 			if (job.status === "running") job.status = code === 0 ? "done" : "failed";
+			job.exitCode = code ?? 1;
 			job.finishedAt = Date.now();
 			job.proc = undefined;
 			if (job.tmpDir) {
@@ -230,6 +256,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			render();
 			retime();
+			record(job);
 			deliver(job);
 		});
 
