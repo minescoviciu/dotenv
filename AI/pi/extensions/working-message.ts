@@ -1,6 +1,6 @@
 /**
  * A different line while the agent works, instead of "Working...", with the
- * time the run has taken so far.
+ * time the run has taken so far, and what it came to once it settles.
  *
  * The clock starts at agent_start and stops when the run settles, so it counts
  * the whole response -- tool calls, retries and queued follow-ups included --
@@ -8,7 +8,13 @@
  * that the run is still moving.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DIM, GREEN, RESET, TEXT } from "./lib/colors.ts";
 import { duration } from "./lib/format.ts";
+
+const WIDGET_KEY = "run-total";
+
+/** Past tense of the working lines, for the row left behind. */
+const DONE = ["Crunched", "Baked", "Farmed", "Wrangled", "Brewed", "Herded", "Simmered"];
 
 const LINES = [
 	"Rolling for initiative",
@@ -51,9 +57,25 @@ export default function (pi: ExtensionAPI) {
 		ctxRef?.ui.setWorkingMessage();
 	};
 
+	/** What the run came to, above the input, until the next one starts. */
+	const total = (ctx: ExtensionContext, took: string) => {
+		if (ctx.mode !== "tui") return;
+		const verb = DONE[Math.floor(Math.random() * DONE.length)];
+		const at = new Date().toTimeString().slice(0, 5);
+		ctx.ui.setWidget(WIDGET_KEY, [`${GREEN}✓${RESET} ${TEXT}${verb} for ${took}${RESET}${DIM}, done at ${at}${RESET}`], {
+			placement: "aboveEditor",
+		});
+	};
+
+	const clearTotal = (ctx: ExtensionContext) => {
+		if (ctx.mode !== "tui") return;
+		ctx.ui.setWidget(WIDGET_KEY, undefined);
+	};
+
 	pi.on("agent_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		ctxRef = ctx;
+		clearTotal(ctx);
 		startedAt = Date.now();
 		line = pick();
 		paint();
@@ -72,13 +94,16 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("agent_settled", (_event, ctx) => {
 		ctxRef = ctx;
+		const took = startedAt === undefined ? undefined : duration(Date.now() - startedAt);
 		stop();
+		if (took) total(ctx, took);
 	});
 
 	// A session switch replaces the context the timer paints through.
 	pi.on("session_start", (_event, ctx) => {
 		ctxRef = ctx;
 		stop();
+		clearTotal(ctx);
 	});
 
 	pi.on("session_shutdown", () => {
