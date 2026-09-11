@@ -160,7 +160,18 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	pi.on("session_start", (_event, ctx) => install(ctx));
+	/**
+	 * A new session, a fork or a switch invalidates the old one, and pi clears
+	 * every extension's UI with it -- our footer included. The flag has to go
+	 * back down, and the factory has to close over the new context, or the
+	 * statusline disappears for the rest of the run and the footer still reads
+	 * from a session that no longer exists.
+	 */
+	pi.on("session_start", (_event, ctx) => {
+		installed = false;
+		requestRender = undefined;
+		install(ctx);
+	});
 
 	// A turn ends every time the model stops, so this is where usage moves.
 	pi.on("turn_end", (_event, ctx) => {

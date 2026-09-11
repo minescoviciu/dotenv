@@ -69,6 +69,10 @@ export default function (pi: ExtensionAPI) {
 		};
 	};
 
-	pi.on("session_start", (_event, ctx) => start(ctx));
+	// A fork or a switch means a new session id, so the drop directory moves.
+	pi.on("session_start", (_event, ctx) => {
+		stop?.();
+		start(ctx);
+	});
 	pi.on("session_shutdown", () => stop?.());
 }
