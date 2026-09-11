@@ -24,17 +24,13 @@ import { basename, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { DIM, RESET, YELLOW } from "./lib/colors.ts";
+import { duration, oneLine, widgetRoom } from "./lib/format.ts";
 import { discoverAgents } from "./subagent/agents.ts";
 
 const WIDGET_KEY = "subagents-async";
 const MAX_DELIVERED = 8000;
 const TICK_MS = 2000;
-
-const DIM = "\x1b[2m";
-const YELLOW = "\x1b[38;2;249;226;175m";
-const GREEN = "\x1b[38;2;166;227;161m";
-const RED = "\x1b[38;2;243;139;168m";
-const RESET = "\x1b[0m";
 
 interface Usage {
 	input: number;
@@ -83,14 +79,9 @@ function piInvocation(args: string[]): { command: string; args: string[] } {
 	return { command: "pi", args };
 }
 
+/** The same clock the working line shows. */
 function elapsed(job: Job): string {
-	const end = job.finishedAt ?? Date.now();
-	return `${Math.round((end - job.startedAt) / 1000)}s`;
-}
-
-function shorten(text: string, room: number): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length > room ? `${flat.slice(0, Math.max(1, room - 1))}…` : flat;
+	return duration((job.finishedAt ?? Date.now()) - job.startedAt);
 }
 
 export default function (pi: ExtensionAPI) {
@@ -108,10 +99,10 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.setWidget(WIDGET_KEY, undefined);
 			return;
 		}
-		const room = Math.max(16, (process.stdout.columns ?? 80) - 34);
+		const room = widgetRoom(34);
 		const lines = live.map((job) => {
 			const last = job.calls[job.calls.length - 1] ?? "starting";
-			return `${YELLOW}⟳${RESET} ${DIM}${job.agent} ${elapsed(job)} ${job.id}${RESET} ${shorten(last, room)}`;
+			return `${YELLOW}⟳${RESET} ${DIM}${job.agent} ${elapsed(job)} ${job.id}${RESET} ${oneLine(last, room)}`;
 		});
 		ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "aboveEditor" });
 	};
@@ -325,7 +316,7 @@ export default function (pi: ExtensionAPI) {
 
 			const lines = chosen.map((job) => {
 				const calls = job.calls.length ? ` ${job.calls.length} tool calls (${job.calls.slice(-3).join(", ")})` : "";
-				const tail = job.text.trim() ? ` last: ${shorten(job.text, 200)}` : "";
+				const tail = job.text.trim() ? ` last: ${oneLine(job.text, 200)}` : "";
 				return `${job.id} ${job.agent} ${job.status} ${elapsed(job)}.${calls}${tail}`;
 			});
 			return { content: [{ type: "text" as const, text: lines.join("\n") }], details: { count: chosen.length } };

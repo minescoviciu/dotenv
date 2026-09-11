@@ -13,6 +13,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { oneLine, tokens as formatTokens } from "./lib/format.ts";
 
 const PAGE = 18;
 
@@ -70,10 +71,6 @@ function runsFrom(ctx: ExtensionContext): Run[] {
 	return runs;
 }
 
-function formatTokens(n: number): string {
-	return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
-}
-
 function usageLine(usage: Usage | undefined): string {
 	if (!usage) return "";
 	const parts: string[] = [];
@@ -83,11 +80,6 @@ function usageLine(usage: Usage | undefined): string {
 	if (usage.cost) parts.push(`$${usage.cost.toFixed(4)}`);
 	if (usage.contextTokens) parts.push(`ctx:${formatTokens(usage.contextTokens)}`);
 	return parts.join(" ");
-}
-
-function oneLine(text: string, room: number): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length > room ? `${flat.slice(0, Math.max(1, room - 1))}…` : flat;
 }
 
 /** How a tool call is written in the child's transcript. */

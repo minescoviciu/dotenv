@@ -7,34 +7,16 @@
  * user message in the session branch, which is what marks it read.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DIM, GREEN, RESET, TEXT, YELLOW } from "./lib/colors.ts";
+import { oneLine, widgetRoom } from "./lib/format.ts";
 
 const WIDGET_KEY = "queued";
 const MAX_ROWS = 6;
-
-// Catppuccin Mocha, same palette as the statusline.
-const GREEN = "\x1b[38;2;166;227;161m";
-const YELLOW = "\x1b[38;2;249;226;175m";
-const TEXT = "\x1b[38;2;205;214;244m";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
 
 interface Queued {
 	text: string;
 	behavior: "steer" | "followUp";
 	readAt?: string;
-}
-
-/** One line, short enough to sit above the editor without wrapping. */
-function oneLine(text: string, room: number): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length > room ? `${flat.slice(0, Math.max(1, room - 1))}…` : flat;
-}
-
-/** Widgets are handed no width, so the terminal is the only source. */
-function textRoom(): number {
-	const columns = process.stdout.columns ?? 80;
-	// Room left after the mark, the label and the spaces around them.
-	return Math.max(16, columns - 24);
 }
 
 /** The text of every user message on the current branch. */
@@ -66,7 +48,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		const shown = queue.slice(0, MAX_ROWS);
-		const room = textRoom();
+		const room = widgetRoom(24);
 		const lines = shown.map((item) => {
 			const text = oneLine(item.text, room);
 			if (item.readAt) return `${GREEN}✓${RESET} ${DIM}read ${item.readAt}${RESET} ${TEXT}${text}${RESET}`;

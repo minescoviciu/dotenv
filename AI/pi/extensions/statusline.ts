@@ -15,20 +15,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { BLUE, DIM, GREEN, LAVENDER, MAUVE, RED, RESET, TEAL, TEXT, YELLOW } from "./lib/colors.ts";
+import { tokens as formatTokens } from "./lib/format.ts";
 
 const DEBUG_FILE = "/tmp/pi-statusline-ratelimit.jsonl";
-
-// Catppuccin Mocha, same palette as the Claude statusline.
-const TEXT = "\x1b[38;2;205;214;244m";
-const LAVENDER = "\x1b[38;2;180;190;254m";
-const RED = "\x1b[38;2;243;139;168m";
-const YELLOW = "\x1b[38;2;249;226;175m";
-const GREEN = "\x1b[38;2;166;227;161m";
-const TEAL = "\x1b[38;2;148;226;213m";
-const MAUVE = "\x1b[38;2;203;166;247m";
-const BLUE = "\x1b[38;2;137;180;250m";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
 
 const SEP = ` ${DIM}|${RESET} `;
 
@@ -40,13 +30,6 @@ type UsageLike = {
 };
 
 let lastResponse: string | undefined;
-
-/** 42318 -> "42k", 1300000 -> "1.3m" */
-function formatTokens(n: number): string {
-	if (n >= 1_000_000) return `${Math.floor(n / 1_000_000)}.${Math.floor((n % 1_000_000) / 100_000)}m`;
-	if (n >= 1000) return `${Math.floor(n / 1000)}k`;
-	return String(n);
-}
 
 function tokenColor(percent: number): string {
 	if (percent > 80) return RED;

@@ -8,6 +8,7 @@
  * that the run is still moving.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { duration } from "./lib/format.ts";
 
 const LINES = [
 	"Rolling for initiative",
@@ -19,13 +20,6 @@ const LINES = [
 	"Buffering the vibes",
 	"Rubbing the lucky rubber duck",
 ];
-
-/** 9s, then 1m 09s. */
-function sinceStart(startedAt: number): string {
-	const seconds = Math.floor((Date.now() - startedAt) / 1000);
-	if (seconds < 60) return `${seconds}s`;
-	return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
-}
 
 export default function (pi: ExtensionAPI) {
 	let last = -1;
@@ -46,7 +40,7 @@ export default function (pi: ExtensionAPI) {
 	const paint = () => {
 		const ctx = ctxRef;
 		if (!ctx || startedAt === undefined) return;
-		ctx.ui.setWorkingMessage(`${line} ${sinceStart(startedAt)}`);
+		ctx.ui.setWorkingMessage(`${line} ${duration(Date.now() - startedAt)}`);
 	};
 
 	const stop = () => {
