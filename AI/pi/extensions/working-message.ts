@@ -13,8 +13,8 @@ import { duration } from "./lib/format.ts";
 
 const WIDGET_KEY = "run-total";
 
-/** Past tense of the working lines, for the row left behind. */
-const DONE = ["Crunched", "Baked", "Farmed", "Wrangled", "Brewed", "Herded", "Simmered"];
+/** Whole statements, for the row left behind when a run settles. */
+const DONE = ["Nat 20 rolled.", "Logic cooked.", "Tokens sacrificed.", "Bug exorcised.", "XP gained."];
 
 const LINES = [
 	"Rolling for initiative",
@@ -60,9 +60,9 @@ export default function (pi: ExtensionAPI) {
 	/** What the run came to, above the input, until the next one starts. */
 	const total = (ctx: ExtensionContext, took: string) => {
 		if (ctx.mode !== "tui") return;
-		const verb = DONE[Math.floor(Math.random() * DONE.length)];
+		const said = DONE[Math.floor(Math.random() * DONE.length)];
 		const at = new Date().toTimeString().slice(0, 5);
-		ctx.ui.setWidget(WIDGET_KEY, [`${GREEN}✓${RESET} ${TEXT}${verb} for ${took}${RESET}${DIM}, done at ${at}${RESET}`], {
+		ctx.ui.setWidget(WIDGET_KEY, [`${GREEN}✓${RESET} ${TEXT}${said}${RESET} ${DIM}${took}, done at ${at}${RESET}`], {
 			placement: "aboveEditor",
 		});
 	};
