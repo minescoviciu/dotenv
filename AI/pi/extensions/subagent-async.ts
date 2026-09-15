@@ -27,7 +27,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { DIM, RESET, YELLOW } from "./lib/colors.ts";
+import { DIM, RESET, TEXT, YELLOW } from "./lib/colors.ts";
 import { duration, oneLine, widgetRoom } from "./lib/format.ts";
 import { discoverAgents } from "./subagent/agents.ts";
 
@@ -107,6 +107,16 @@ function elapsed(job: Job): string {
 	return duration((job.finishedAt ?? Date.now()) - job.startedAt);
 }
 
+/**
+ * What the run is thinking with, short enough for a widget row: the model id
+ * without its provider, and the level unless the id already carries one.
+ */
+function modelLabel(job: Job): string {
+	if (!job.model) return job.effort ?? "";
+	const id = job.model.slice(job.model.lastIndexOf("/") + 1);
+	return job.effort && !id.includes(":") ? `${id}:${job.effort}` : id;
+}
+
 export default function (pi: ExtensionAPI) {
 	const jobs = new Map<string, Job>();
 	let ctxRef: ExtensionContext | undefined;
@@ -122,10 +132,15 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.setWidget(WIDGET_KEY, undefined);
 			return;
 		}
-		const room = widgetRoom(34);
 		const lines = live.map((job) => {
 			const last = job.calls[job.calls.length - 1] ?? "starting";
-			return `${YELLOW}⟳${RESET} ${DIM}${job.agent} ${elapsed(job)} ${job.id}${RESET} ${oneLine(last, room)}`;
+			const head = `${job.agent} ${elapsed(job)} ${modelLabel(job)} ${job.id}`;
+			// The row's own text decides what room is left for the tool call.
+			return (
+				`${YELLOW}⟳${RESET} ${TEXT}${job.agent}${RESET}` +
+				` ${DIM}${elapsed(job)} ${modelLabel(job)} ${job.id}${RESET}` +
+				` ${oneLine(last, widgetRoom(head.length + 4))}`
+			);
 		});
 		ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "aboveEditor" });
 	};
@@ -165,8 +180,9 @@ export default function (pi: ExtensionAPI) {
 				? `Subagent ${job.agent} finished in ${elapsed(job)}.`
 				: `Subagent ${job.agent} ${job.status} after ${elapsed(job)}.`;
 		const body = job.text.trim() || job.stderr.trim() || "(no output)";
+		const on = modelLabel(job) ? ` on ${modelLabel(job)}` : "";
 		const usage = job.usage ? ` [${job.usage.turns} turns, $${job.usage.cost.toFixed(4)}]` : "";
-		const text = [`${head} Handle ${job.id}.${usage}`, "", body.slice(0, MAX_DELIVERED)].join("\n");
+		const text = [`${head}${on} Handle ${job.id}.${usage}`, "", body.slice(0, MAX_DELIVERED)].join("\n");
 		pi.sendMessage(
 			{ customType: "subagent-async", content: text, display: true, details: { handle: job.id, agent: job.agent } },
 			{ deliverAs: "followUp", triggerTurn: true },
