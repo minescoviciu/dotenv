@@ -31,6 +31,13 @@ Not applicable on Linux — skip entirely: `aerospace.toml` (macOS window manage
 `sketchybar` (macOS status bar), WezTerm GUI terminal, Cursor/VS Code/Zed
 editor settings (no local GUI on a headless dev box).
 
+### Manual macOS setup
+
+Install **LinearMouse** from the official
+[GitHub Releases page](https://github.com/linearmouse/linearmouse/releases/latest):
+download the `.dmg` under **Assets**, open it, and drag LinearMouse into
+**Applications**. Launch LinearMouse and follow its setup prompts.
+
 ### GitHub API note
 When scripting "grab the latest release asset" via
 `curl -s https://api.github.com/repos/<owner>/<repo>/releases/latest`, always
