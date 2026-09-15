@@ -10,41 +10,25 @@
  *
  * Discovery runs per turn, so an edit under AI/pi/agents shows up at once.
  *
- * It also keeps Jira work in the jira subagent: the system prompt says to
- * delegate, and a tool_call hook blocks a twg command so the rule holds when
- * the model forgets it.
+ * It also says where Jira work belongs: a search goes to the jira agent, which
+ * owns the filters and the team context, and a write stays in this session,
+ * because that agent is read-only.
  *
- * Both apply only where subagent_start is active. Extensions load in the
- * subagent's own process too, and a child is spawned with --tools from its
- * agent file, so the child never has that tool. Without that test the
- * jira agent was told to delegate Jira work to itself, probed for a tool it
- * cannot have, and only then ran the CLI it was blocked from using.
+ * An earlier version blocked every twg command here to force the routing. That
+ * made a write impossible from either side -- the agent refuses one and the
+ * session could not run the CLI -- so the rule is guidance now, not a block.
+ *
+ * The prompt is added only where subagent_start is active. Extensions load in
+ * the subagent's own process too, and a child is spawned with --tools from its
+ * agent file, so the child never has that tool. Without that test the jira
+ * agent was told to delegate Jira work to itself.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { discoverAgents } from "./subagent/agents.ts";
 
-/** A twg call, however it is spelled: bare, absolute, or after a cd. */
-const TWG = /(^|[\s;&|(])(\S*\/)?twg(\s|$)/;
-
 export default function (pi: ExtensionAPI) {
 	/** Whether this process can delegate at all. False inside a subagent. */
 	const canDelegate = () => pi.getActiveTools().includes("subagent_start");
-
-	pi.on("tool_call", (event, ctx) => {
-		// Never inside a subagent: the jira agent is the one that runs twg.
-		if (!canDelegate()) return;
-		// Separate checks: a union in one condition does not narrow the event.
-		if (event.toolName !== "bash") return;
-		// The typebox Static<> for the bash input resolves to unknown here.
-		const command = String((event.input as { command?: unknown }).command ?? "");
-		if (!TWG.test(command)) return;
-		return {
-			block: true,
-			reason:
-				"Jira work belongs to the jira subagent. Dispatch subagent_start with " +
-				'agent "jira" and this search as the task, rather than running twg here.',
-		};
-	});
 
 	pi.on("before_agent_start", (event, ctx) => {
 		if (!canDelegate()) return;
@@ -69,10 +53,13 @@ export default function (pi: ExtensionAPI) {
 				"definitions on disk: the directory is a symlink and a plain `find` reports",
 				"nothing. This list is rebuilt every turn, so it is the current one.",
 				"",
-				"Jira and Atlassian work goes to the `jira` agent, always. It owns the twg",
-				"CLI, the saved filters and the team context, so never run twg here and never",
-				"read Jira another way. Give it the search as the task and read what comes",
-				"back when it finishes.",
+				"Searching Jira or Confluence goes to the `jira` agent: it owns the saved",
+				"filters and the team context, and it reads a lot to answer a little. Give it",
+				"the search as the task and read what comes back when it finishes.",
+				"",
+				"Creating or changing an issue or a page stays here. That agent is read-only",
+				"and will refuse. Run the twg CLI yourself, and read the twg skills first:",
+				"they hold the required fields and the order of the steps.",
 			].join("\n"),
 		};
 	});
