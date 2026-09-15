@@ -9,8 +9,10 @@
  *
  * A child is spawned exactly as the vendored tool spawns one -- same flags,
  * same agent files, same per-agent model -- so an agent behaves the same
- * whichever way it is dispatched. A child cannot dispatch further work: its
- * --tools list comes from its agent file, and none of ours names these tools.
+ * whichever way it is dispatched, unless the call names a model or an effort:
+ * those win over the agent file, which wins over this session. A child cannot
+ * dispatch further work: its --tools list comes from its agent file, and none
+ * of ours names these tools.
  *
  * Each finished run is written to the session as a `subagent-run` custom entry
  * holding the child's whole transcript, which /subagent-log reads back. A
@@ -21,6 +23,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -44,6 +47,7 @@ interface Job {
 	agent: string;
 	task: string;
 	model?: string;
+	effort?: string;
 	status: "running" | "done" | "failed" | "stopped";
 	startedAt: number;
 	finishedAt?: number;
@@ -58,15 +62,34 @@ interface Job {
 	messages?: unknown[];
 }
 
+/** The levels pi accepts, and the tail it reads off a model pattern. */
+const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
 const StartParams = Type.Object({
 	agent: Type.String({ description: "Agent name, from the subagent list in the system prompt" }),
 	task: Type.String({ description: "The whole task. The child sees none of this conversation." }),
+	model: Type.Optional(
+		Type.String({
+			description: "Run on this model instead of the agent's own, as provider/id. Omit to keep the agent's.",
+		}),
+	),
+	effort: Type.Optional(
+		StringEnum(LEVELS, { description: "Thinking level instead of the agent's own. Omit to keep the agent's." }),
+	),
 });
 
 const CheckParams = Type.Object({
 	handle: Type.Optional(Type.String({ description: "Handle from subagent_start. Omit for every run." })),
 	stop: Type.Optional(Type.Boolean({ description: "Stop the run instead of reporting on it." })),
 });
+
+/** A model pattern may carry its level as `provider/id:high`. */
+function withoutLevel(model: string): string {
+	const cut = model.lastIndexOf(":");
+	if (cut === -1) return model;
+	const tail = model.slice(cut + 1);
+	return (LEVELS as readonly string[]).includes(tail) ? model.slice(0, cut) : model;
+}
 
 /** How the vendored tool finds the pi to spawn. */
 function piInvocation(args: string[]): { command: string; args: string[] } {
@@ -123,7 +146,7 @@ export default function (pi: ExtensionAPI) {
 	const record = (job: Job) => {
 		pi.appendEntry("subagent-run", {
 			agent: job.agent,
-			model: job.model,
+			model: job.effort ? `${job.model ?? "?"}:${job.effort}` : job.model,
 			task: job.task,
 			exitCode: job.exitCode ?? (job.status === "done" ? 0 : 1),
 			stopReason: job.status,
@@ -150,16 +173,28 @@ export default function (pi: ExtensionAPI) {
 		);
 	};
 
-	const start = (ctx: ExtensionContext, agentName: string, task: string): Job | string => {
+	const start = (
+		ctx: ExtensionContext,
+		agentName: string,
+		task: string,
+		wantedModel?: string,
+		wantedEffort?: string,
+	): Job | string => {
 		const agents = discoverAgents(ctx.cwd, "user").agents;
 		const agent = agents.find((candidate) => candidate.name === agentName);
 		if (!agent) return `Unknown agent "${agentName}". Available: ${agents.map((a) => a.name).join(", ")}.`;
 
 		const args = ["--mode", "json", "-p", "--no-session"];
-		const model = agent.model ?? (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined);
+
+		// What the caller asked for wins, then the agent file, then this session.
+		const session = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
+		const chosen = wantedModel?.trim() || agent.model || session;
+		// A level given on its own must not be overruled by a pattern's own tail.
+		const model = chosen && wantedEffort ? withoutLevel(chosen) : chosen;
+		const effort = wantedEffort ?? (wantedModel || agent.model ? undefined : ctx.thinkingLevel);
+
 		if (model) args.push("--model", model);
-		// Only an agent without its own model follows this session's thinking level.
-		if (!agent.model && ctx.thinkingLevel) args.push("--thinking", ctx.thinkingLevel);
+		if (effort) args.push("--thinking", effort);
 		if (agent.tools?.length) args.push("--tools", agent.tools.join(","));
 
 		let tmpDir: string | undefined;
@@ -178,6 +213,7 @@ export default function (pi: ExtensionAPI) {
 			task,
 			model,
 			status: "running",
+			effort,
 			startedAt: Date.now(),
 			text: "",
 			calls: [],
@@ -266,6 +302,7 @@ export default function (pi: ExtensionAPI) {
 		promptSnippet: "subagent_start - dispatch an agent and carry on; its result arrives when it finishes.",
 		promptGuidelines: [
 			"Use subagent_start for work that takes a while and does not block your next step, then continue.",
+			"Leave model and effort out unless the user named one, or the agent's own is wrong for this task.",
 			"Do not idle waiting for it and do not poll in a loop: the result is delivered on its own.",
 			"Give the whole task in one string. The child sees none of this conversation.",
 			"Dispatch work on files you are not editing yourself, or two runs will fight over the same lines.",
@@ -274,12 +311,13 @@ export default function (pi: ExtensionAPI) {
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			ctxRef = ctx;
-			const job = start(ctx, params.agent, params.task);
+			const job = start(ctx, params.agent, params.task, params.model, params.effort);
 			if (typeof job === "string") {
 				return { content: [{ type: "text" as const, text: `Error: ${job}` }], details: { started: false } };
 			}
+			const on = job.model ? ` on ${job.model}${job.effort ? ` at ${job.effort}` : ""}` : "";
 			const text = [
-				`Started ${job.agent} as handle ${job.id}${job.model ? ` on ${job.model}` : ""}.`,
+				`Started ${job.agent} as handle ${job.id}${on}.`,
 				"Its result will be delivered to you when it finishes. Carry on with your work.",
 			].join(" ");
 			return { content: [{ type: "text" as const, text }], details: { started: true, handle: job.id } };
