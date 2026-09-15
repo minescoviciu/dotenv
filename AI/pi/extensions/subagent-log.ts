@@ -13,7 +13,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { oneLine, tokens as formatTokens } from "./lib/format.ts";
+import { callSummary, oneLine, tokens as formatTokens } from "./lib/format.ts";
 
 const PAGE = 18;
 
@@ -82,15 +82,6 @@ function usageLine(usage: Usage | undefined): string {
 	return parts.join(" ");
 }
 
-/** How a tool call is written in the child's transcript. */
-function callLine(item: ContentItem): string {
-	const args = item.arguments ?? {};
-	const value = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : undefined);
-	if (item.name === "bash") return `$ ${value("command") ?? ""}`;
-	const path = value("path") ?? value("file_path") ?? value("pattern") ?? "";
-	return `${item.name ?? "tool"} ${path}`.trim();
-}
-
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("subagent-log", {
 		description: "Read back what a subagent did, in an overlay",
@@ -131,7 +122,7 @@ export default function (pi: ExtensionAPI) {
 						}
 						for (const item of content) {
 							if (item.type === "toolCall") {
-								rows.push(theme.fg("accent", `  ${oneLine(callLine(item), room - 2)}`));
+								rows.push(theme.fg("accent", `  ${oneLine(callSummary(item.name, item.arguments), room - 2)}`));
 							} else if (item.type === "thinking") {
 								if (showThinking) rows.push(theme.fg("muted", `  ~ ${oneLine(item.thinking ?? "", room - 4)}`));
 							} else if (item.type === "text" && item.text?.trim()) {

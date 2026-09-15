@@ -32,3 +32,16 @@ export function oneLine(text: string, room: number): string {
 export function widgetRoom(reserved: number): number {
 	return Math.max(16, (process.stdout.columns ?? 80) - reserved);
 }
+
+/**
+ * One line naming a tool call, for a progress row or a transcript. The useful
+ * argument differs per tool: a command for bash, a path for a read.
+ */
+export function callSummary(name: string | undefined, args: unknown): string {
+	const tool = name ?? "tool";
+	const table = (args ?? {}) as Record<string, unknown>;
+	const pick = (key: string) => (typeof table[key] === "string" ? (table[key] as string) : undefined);
+	if (tool === "bash") return `bash: ${pick("command") ?? ""}`.trimEnd();
+	const subject = pick("path") ?? pick("file_path") ?? pick("pattern") ?? pick("query") ?? "";
+	return subject ? `${tool} ${subject}` : tool;
+}
