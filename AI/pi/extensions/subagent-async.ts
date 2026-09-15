@@ -28,12 +28,14 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { DIM, RESET, TEXT, YELLOW } from "./lib/colors.ts";
-import { duration, oneLine, widgetRoom } from "./lib/format.ts";
+import { callSummary, duration, oneLine, widgetRoom } from "./lib/format.ts";
 import { discoverAgents } from "./subagent/agents.ts";
 
 const WIDGET_KEY = "subagents-async";
 const MAX_DELIVERED = 8000;
 const TICK_MS = 2000;
+/** Silence this long means the run is stuck, not thinking. */
+const SILENCE_MS = 180_000;
 
 interface Usage {
 	input: number;
@@ -55,6 +57,13 @@ interface Job {
 	text: string;
 	calls: string[];
 	stderr: string;
+	pid?: number;
+	/** Any event from the child, not just a tool call. */
+	lastEventAt: number;
+	/** The call the child is inside, when it is inside one. */
+	inFlight?: { summary: string; startedAt: number };
+	/** Set when silence was reported, cleared by the next event. */
+	warned?: boolean;
 	usage?: Usage;
 	tmpDir?: string;
 	exitCode?: number;
@@ -145,10 +154,39 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.setWidget(WIDGET_KEY, lines, { placement: "aboveEditor" });
 	};
 
+	/**
+	 * Say so when a run goes quiet. A child mid-model-call still streams
+	 * deltas, so silence means it is blocked, most often in a command with no
+	 * timeout of its own. Reported once, and again only after it moves.
+	 */
+	const reportSilence = () => {
+		const ctx = ctxRef;
+		for (const job of running()) {
+			const silent = Date.now() - job.lastEventAt;
+			if (job.warned || silent < SILENCE_MS) continue;
+			job.warned = true;
+			const where = job.inFlight ? ` In flight: ${oneLine(job.inFlight.summary, 160)}.` : "";
+			const text =
+				`Subagent ${job.agent} (handle ${job.id}) has produced nothing for ${duration(silent)}.${where}` +
+				` Its pid is ${job.pid ?? "unknown"}. Look with subagent_check, inspect the process tree, or stop it.`;
+			ctx?.ui.notify(`${job.agent} silent for ${duration(silent)}`, "warning");
+			// nextTurn, not followUp: a warning must not start a turn by itself.
+			pi.sendMessage(
+				{ customType: "subagent-stuck", content: text, display: true, details: { handle: job.id } },
+				{ deliverAs: "nextTurn" },
+			);
+		}
+	};
+
+	const tick = () => {
+		render();
+		reportSilence();
+	};
+
 	/** The clock runs only while something does. */
 	const retime = () => {
 		if (running().length > 0 && !timer) {
-			timer = setInterval(render, TICK_MS);
+			timer = setInterval(tick, TICK_MS);
 			return;
 		}
 		if (running().length === 0 && timer) {
@@ -231,6 +269,7 @@ export default function (pi: ExtensionAPI) {
 			status: "running",
 			effort,
 			startedAt: Date.now(),
+			lastEventAt: Date.now(),
 			text: "",
 			calls: [],
 			stderr: "",
@@ -244,6 +283,7 @@ export default function (pi: ExtensionAPI) {
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		job.proc = proc;
+		job.pid = proc.pid;
 		jobs.set(id, job);
 
 		let buffer = "";
@@ -259,6 +299,8 @@ export default function (pi: ExtensionAPI) {
 						usage?: Partial<Usage> & { cost?: { total?: number } };
 						message?: { content?: { type?: string; text?: string; name?: string }[] };
 						messages?: unknown[];
+						toolName?: string;
+						args?: unknown;
 					};
 					if (event.usage) {
 						job.usage = {
@@ -268,11 +310,17 @@ export default function (pi: ExtensionAPI) {
 							turns: job.usage?.turns ?? 0,
 						};
 					}
+					job.lastEventAt = Date.now();
+					job.warned = false;
+					if (event.type === "tool_execution_start") {
+						job.inFlight = { summary: callSummary(event.toolName, event.args), startedAt: Date.now() };
+						if (event.toolName) job.calls.push(event.toolName);
+					}
+					if (event.type === "tool_execution_end") job.inFlight = undefined;
 					if (event.type === "agent_end" && Array.isArray(event.messages)) job.messages = event.messages;
 					if (event.type === "message_end" || event.type === "turn_end") {
 						for (const part of event.message?.content ?? []) {
 							if (part.type === "text" && part.text) job.text = part.text;
-							if (part.type === "toolCall" && part.name) job.calls.push(part.name);
 						}
 						if (event.type === "turn_end" && job.usage) job.usage.turns += 1;
 					}
@@ -344,8 +392,13 @@ export default function (pi: ExtensionAPI) {
 		name: "subagent_check",
 		label: "Check subagent",
 		description:
-			"Report what a dispatched agent has done so far, or stop it. Only useful when you need progress " +
-			"before the result arrives: a finished run is delivered to you without being asked for.",
+			"Report what a dispatched agent has done so far, or stop it: the call it is inside and for how long, " +
+			"how long it has been silent, which tools it has run, and its pid. Use it when a run looks stuck. " +
+			"A finished run is delivered to you without being asked for, so do not poll for results.",
+		promptGuidelines: [
+			"When a run looks stuck, read its in-flight call and silence first, then inspect its pid with ps if you need more.",
+			"Silence past a few minutes with a bash call in flight means a command with no timeout. Stop the run and say so.",
+		],
 		parameters: CheckParams,
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -368,13 +421,38 @@ export default function (pi: ExtensionAPI) {
 				return { content: [{ type: "text" as const, text }], details: { stopped: chosen.map((j) => j.id) } };
 			}
 
-			const lines = chosen.map((job) => {
-				const calls = job.calls.length ? ` ${job.calls.length} tool calls (${job.calls.slice(-3).join(", ")})` : "";
-				const tail = job.text.trim() ? ` last: ${oneLine(job.text, 200)}` : "";
-				return `${job.id} ${job.agent} ${job.status} ${elapsed(job)}.${calls}${tail}`;
+			const lines = chosen.flatMap((job) => {
+				const head = `${job.id} ${job.agent} ${job.status} ${elapsed(job)}${modelLabel(job) ? ` on ${modelLabel(job)}` : ""}`;
+				const rows = [head];
+
+				if (job.inFlight) {
+					const held = duration(Date.now() - job.inFlight.startedAt);
+					rows.push(`  in flight: ${oneLine(job.inFlight.summary, 200)} (${held})`);
+				}
+
+				// How many times each tool ran, so a loop reads as a loop.
+				const counts = new Map<string, number>();
+				for (const name of job.calls) counts.set(name, (counts.get(name) ?? 0) + 1);
+				const tally = [...counts.entries()].map(([name, count]) => `${name} ×${count}`).join(", ");
+
+				if (job.status === "running") {
+					const silent = duration(Date.now() - job.lastEventAt);
+					rows.push(`  silent ${silent} · ${job.calls.length} calls${tally ? ` (${tally})` : ""} · pid ${job.pid ?? "?"}`);
+				} else if (tally) {
+					rows.push(`  ${job.calls.length} calls (${tally})`);
+				}
+
+				if (job.text.trim()) rows.push(`  last: ${oneLine(job.text, 200)}`);
+				if (job.stderr.trim()) rows.push(`  stderr: ${oneLine(job.stderr, 200)}`);
+				return rows;
 			});
 			return { content: [{ type: "text" as const, text: lines.join("\n") }], details: { count: chosen.length } };
 		},
+	});
+
+	pi.registerMessageRenderer("subagent-stuck", (message, _options, theme) => {
+		const text = typeof message.content === "string" ? message.content : "";
+		return new Text(theme.fg("warning", "subagent stuck ") + theme.fg("muted", oneLine(text, 200)), 0, 0);
 	});
 
 	pi.registerMessageRenderer("subagent-async", (message, _options, theme) => {
