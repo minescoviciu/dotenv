@@ -114,7 +114,7 @@ export default function (pi: ExtensionAPI) {
 			if (questions.length === 0) return fail("Error: ask_user needs at least one question.");
 			if (questions.some((q) => q.options.length === 0)) return fail("Error: every question needs options.");
 
-			const result = await ctx.ui.custom<Draft[] | null>((tui, theme, _keybindings, done) => {
+			const result = await ctx.ui.custom<{ drafts: Draft[]; extra: string } | null>((tui, theme, _keybindings, done) => {
 				const drafts: Draft[] = questions.map((question) => ({
 					// Start on the recommended option, so Enter takes the advice.
 					optionIndex: Math.max(
@@ -126,7 +126,9 @@ export default function (pi: ExtensionAPI) {
 					answered: false,
 				}));
 				let qIndex = 0;
-				let focus: "options" | "written" | "notes" = "options";
+				let focus: "options" | "written" | "notes" | "extra" = "options";
+				/** Context for the answers as a set, typed on the review page. */
+				let extra = "";
 				let cachedLines: string[] | undefined;
 				// One question needs no review page: answering it is the submit.
 				const reviewIndex = questions.length > 1 ? questions.length : -1;
@@ -145,6 +147,7 @@ export default function (pi: ExtensionAPI) {
 				};
 				const writtenEditor = new Editor(tui, editorTheme);
 				const notesEditor = new Editor(tui, editorTheme);
+				const extraEditor = new Editor(tui, editorTheme);
 
 				const refresh = () => {
 					cachedLines = undefined;
@@ -160,7 +163,7 @@ export default function (pi: ExtensionAPI) {
 					if (drafts.every((draft) => draft.answered)) {
 						// Every question answered: straight to the review page.
 						if (reviewIndex === -1) {
-							done(drafts);
+							done({ drafts, extra });
 							return;
 						}
 						qIndex = reviewIndex;
@@ -209,6 +212,13 @@ export default function (pi: ExtensionAPI) {
 					advance();
 				};
 
+				/** Take the extra context and stay where you were. */
+				const commitExtra = () => {
+					extra = extraEditor.getText().trim();
+					focus = "options";
+					refresh();
+				};
+
 				/** Take what is in the notes editor, then answer and move on. */
 				const commitNotes = () => {
 					drafts[qIndex].notes = notesEditor.getText().trim();
@@ -217,16 +227,19 @@ export default function (pi: ExtensionAPI) {
 				};
 
 				const handleInput = (data: string) => {
-					if (focus === "written" || focus === "notes") {
-						const editor = focus === "written" ? writtenEditor : notesEditor;
+					if (focus === "written" || focus === "notes" || focus === "extra") {
+						const editor =
+							focus === "written" ? writtenEditor : focus === "notes" ? notesEditor : extraEditor;
 						if (matchesKey(data, Key.enter)) {
-							if (focus === "notes") commitNotes();
+							if (focus === "extra") commitExtra();
+							else if (focus === "notes") commitNotes();
 							else commitWritten();
 							return;
 						}
 						if (matchesKey(data, Key.escape) || matchesKey(data, Key.tab)) {
 							// Keep what was typed. Escape leaves the field, never the dialog.
-							if (focus === "notes") drafts[qIndex].notes = editor.getText().trim();
+							if (focus === "extra") extra = editor.getText().trim();
+							else if (focus === "notes") drafts[qIndex].notes = editor.getText().trim();
 							else drafts[qIndex].written = editor.getText().trim();
 							focus = "options";
 							refresh();
@@ -238,6 +251,12 @@ export default function (pi: ExtensionAPI) {
 					}
 
 					if (onReview()) {
+						if (matchesKey(data, Key.tab)) {
+							focus = "extra";
+							extraEditor.setText(extra);
+							refresh();
+							return;
+						}
 						if (matchesKey(data, Key.left) || matchesKey(data, Key.shift("tab"))) {
 							qIndex = (qIndex - 1 + pageCount) % pageCount;
 							syncEditors();
@@ -251,7 +270,7 @@ export default function (pi: ExtensionAPI) {
 							return;
 						}
 						if (matchesKey(data, Key.enter) || matchesKey(data, Key.ctrl("s"))) {
-							done(drafts);
+							done({ drafts, extra });
 							return;
 						}
 						if (matchesKey(data, Key.escape)) done(null);
@@ -292,7 +311,7 @@ export default function (pi: ExtensionAPI) {
 					}
 					if (matchesKey(data, Key.ctrl("s"))) {
 						// Show what is still blank rather than submit behind the user's back.
-						if (reviewIndex === -1) done(drafts);
+						if (reviewIndex === -1) done({ drafts, extra });
 						else {
 							qIndex = reviewIndex;
 							refresh();
@@ -349,8 +368,19 @@ export default function (pi: ExtensionAPI) {
 							if (draft.notes) addWrapped("    ", theme.fg("dim", draft.notes));
 						});
 						lines.push("");
+						if (focus === "extra") {
+							addWrapped(" ", theme.fg("muted", "Anything else worth knowing:"));
+							for (const line of extraEditor.render(Math.max(1, renderWidth - 2))) lines.push(` ${line}`);
+						} else if (extra) {
+							addWrapped(" ", `${theme.fg("muted", "Context: ")}${theme.fg("text", extra)}`);
+						}
+						lines.push("");
 						const warning = blank > 0 ? ` • ${blank} still blank` : "";
-						addWrapped(" ", theme.fg("dim", `Enter submit • ←→ back to a question • Esc cancel${warning}`));
+						const hint =
+							focus === "extra"
+								? "Enter keep • Esc back"
+								: `Enter submit • Tab add context • ←→ back to a question • Esc cancel${warning}`;
+						addWrapped(" ", theme.fg("dim", hint));
 						lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 						cachedLines = lines.map((line) => truncateToWidth(line, renderWidth));
 						return cachedLines;
@@ -426,7 +456,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const answers: AnswerRecord[] = questions.map((question, index) => {
-				const draft = result[index];
+				const draft = result.drafts[index];
 				const wrote = draft.optionIndex === question.options.length;
 				const answer = !draft.answered ? null : wrote ? draft.written : question.options[draft.optionIndex].label;
 				return {
@@ -445,6 +475,7 @@ export default function (pi: ExtensionAPI) {
 					if (record.notes) lines.push(`   Notes: ${record.notes}`);
 					return lines.join("\n");
 				})
+				.concat(result.extra ? [`Context for all of the above: ${result.extra}`] : [])
 				.join("\n");
 
 			return { content: [{ type: "text" as const, text }], details: { answers, cancelled: false } };
