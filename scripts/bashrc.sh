@@ -55,7 +55,6 @@ PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[0
 #     source "$file"
 # done
 source ~/.config/scripts/prompt.sh
-source ~/.config/scripts/create_pr.sh
 SECRETS_FILE=~/.config/scripts/secrets.sh
 if [ -f $SECRETS_FILE ]; then
     source $SECRETS_FILE
@@ -89,15 +88,54 @@ announce_aws_portal() {
         __aws_portal_failed="$profile"
     fi
 }
-# The vscode branch of prompt.sh deliberately leaves PROMPT_COMMAND unset.
-if [ -n "${PROMPT_COMMAND:-}" ]; then
-    PROMPT_COMMAND="${PROMPT_COMMAND} announce_aws_portal;"
-fi
+
+# Tell WezTerm which GitHub repo this shell is in, so clicking #123 opens that
+# repo's pull request. Checked only when the directory changes, and announced
+# only when the repo does. Outside a GitHub repo it announces an empty value,
+# which drops the rule.
+announce_github_repo() {
+    [ "$PWD" = "${__github_repo_pwd:-}" ] && return
+    __github_repo_pwd="$PWD"
+
+    local remote host path repo=""
+    remote=$(git remote get-url origin 2>/dev/null)
+    # https://host/owner/repo.git, ssh://git@host:22/owner/repo.git or
+    # git@host:owner/repo.git.
+    case "$remote" in
+        *://*)
+            remote="${remote#*://}"
+            remote="${remote#*@}"
+            host="${remote%%/*}"
+            host="${host%%:*}"
+            path="${remote#*/}"
+            ;;
+        *:*)
+            remote="${remote#*@}"
+            host="${remote%%:*}"
+            path="${remote#*:}"
+            ;;
+    esac
+    if [ -n "$host" ]; then
+        # An ssh alias such as personal-github.com stands for github.com.
+        host=$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')
+        case "$host" in
+            *github*) repo="https://${host}/${path%.git}" ;;
+        esac
+    fi
+
+    [ "$repo" = "${__github_repo_announced-unset}" ] && return
+    __github_repo_announced="$repo"
+    __wezterm_set_user_var github-repo "$repo"
+}
 AWS_COMPLETER=$(command -v aws_completer)
 if [ -n "$AWS_COMPLETER" ]; then
     complete -C "$AWS_COMPLETER" aws
 fi
 # eval "$(starship init bash)"
+
+alias RE='docker-enter emu_sa_routing-engine_1'
+alias gf='git fetch --all --prune --prune-tags --tags'
+alias docker-clean='docker system prune --all --volumes --force'
 
 copy-clipboard() {
     # Read input from argument or stdin

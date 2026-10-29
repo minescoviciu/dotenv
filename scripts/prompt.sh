@@ -160,7 +160,9 @@ if [[ "$TERM_PROGRAM" == "vscode" ]]; then
     # It doesn't even like to define it here...
     PS1="${host_prompt}\[${TEAL}\]\w\[${RESET}\]\[${GREEN}\]${ARROW}\[${RESET}\] "
 else
-    PROMPT_COMMAND="update_git_info; find_git_branch; find_git_dirty; check_disk_space; format_pwd; git_operation_status;"
+    # The announce_* hooks live in bashrc.sh. They are added here, not there:
+    # ~/.bashrc sources prompt.sh again after bashrc.sh, and that would drop them.
+    PROMPT_COMMAND="update_git_info; find_git_branch; find_git_dirty; check_disk_space; format_pwd; git_operation_status; announce_aws_portal; announce_github_repo;"
 
     # PS1="\[${FLAMINGO}\]\${git_dirty}\[${RESET}\] \[${BLUE}\]\${formated_pwd}\[${RESET}\] \[${LAVENDER}\]\${git_branch}\[${RESET}\] \[${RED}\]\${disk_full}\[${RESET}\] > "
     PS1="\[$START_PROMPT\]${host_prompt}\[${TEAL}\]\${formated_pwd}\[${RESET}\] \[${MAUVE}\]\${git_branch}\[${RESET}\]\[${YELLOW}\]\${git_state}\[${RESET}\]\[${PEACH}\]\${git_dirty}\[${RESET}\]\[${BLINK}${RED}\]\${disk_full}\[${RESET}\]\[${GREEN}\]${ARROW}\[${RESET}\]\[$STOP_PROMPT\] "

@@ -4,8 +4,8 @@ local config = {}
 config.hyperlink_rules = wezterm.default_hyperlink_rules()
 
 table.insert(config.hyperlink_rules, {
-  regex = [[(SW-\d+)]],
-  format = 'https://example.com/$1',
+  regex = [[\b(SW-\d+)\b]],
+  format = 'https://drivenets.atlassian.net/browse/$1',
 })
 
 -- AWS resource ids and ARNs open the matching console page.
@@ -92,11 +92,21 @@ local function aws_rules(portal, region)
   return rules
 end
 
--- Everything above this point is fixed. The AWS rules get rebuilt on every
--- announcement, so they are kept out of the snapshot.
+-- #123 opens pull request 123 of the repo the shell is in. bashrc.sh announces
+-- the repo in the `github-repo` user var when the directory changes; `repo` is
+-- nil until then, and there is no rule, since a bare #123 names no repo.
+local function github_rules(repo)
+  if not repo then
+    return {}
+  end
+  return { { regex = [[\B#(\d+)\b]], format = repo .. '/pull/$1' } }
+end
+
+-- Everything above this point is fixed. The AWS and GitHub rules get rebuilt on
+-- every announcement, so they are kept out of the snapshot.
 local static_rules = config.hyperlink_rules
 
-local function all_rules(portal, region)
+local function all_rules(portal, region, repo)
   local rules = {}
   for _, rule in ipairs(static_rules) do
     rules[#rules + 1] = rule
@@ -104,7 +114,64 @@ local function all_rules(portal, region)
   for _, rule in ipairs(aws_rules(portal, region)) do
     rules[#rules + 1] = rule
   end
+  for _, rule in ipairs(github_rules(repo)) do
+    rules[#rules + 1] = rule
+  end
   return rules
+end
+
+local function same_rules(left, right)
+  if not left or #left ~= #right then
+    return false
+  end
+  for index, left_rule in ipairs(left) do
+    local right_rule = right[index]
+    for key, value in pairs(left_rule) do
+      if right_rule[key] ~= value then
+        return false
+      end
+    end
+    for key, value in pairs(right_rule) do
+      if left_rule[key] ~= value then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+-- `vars` are the pane's user vars: `aws-portal` and `github-repo`.
+local function update_hyperlink_rules(window, vars)
+  local portal_value = vars['aws-portal']
+  local prefix, region
+  if portal_value then
+    prefix, region = portal_value:match('^(.-)\t(.*)$')
+    if not prefix then
+      prefix, region = portal_value, default_region
+    end
+    -- The value arrives from whatever wrote to this tty, and becomes the
+    -- start of every AWS link, so only take an obvious portal URL.
+    if not prefix:match('^https://') then
+      prefix = nil
+    end
+  end
+
+  -- Same reason: the value becomes the start of every #123 link.
+  local repo = vars['github-repo']
+  if repo and not repo:match('^https://[%w%.%-]+/[%w%.%-_]+/[%w%.%-_]+$') then
+    repo = nil
+  end
+
+  local desired = all_rules(prefix, region ~= '' and region or default_region, repo)
+  local overrides = window:get_config_overrides() or {}
+  if same_rules(overrides.hyperlink_rules, desired) then
+    return
+  end
+
+  -- Older versions of this config kept its cache key in the overrides table.
+  overrides.aws_portal_announced = nil
+  overrides.hyperlink_rules = desired
+  window:set_config_overrides(overrides)
 end
 
 config.hyperlink_rules = all_rules(nil, default_region)
@@ -160,31 +227,25 @@ config.keys = {
 wezterm.on("user-var-changed", function(window, pane, name, value)
     if name == "open-web" then
         wezterm.open_with(value)
-    elseif name == "aws-portal" then
+    elseif name == "aws-portal" or name == "github-repo" then
         -- A shell announced which account and region its links belong to, as
-        -- `<portal prefix>\t<region>`. Overrides are per window, so with two
-        -- profiles side by side the last announcement wins; the tmux
-        -- pane-focus-in hook re-announces so the active pane governs.
-        local overrides = window:get_config_overrides() or {}
-        -- pane-focus-in fires on every pane switch and on every client attach,
-        -- so skip the rebuild when nothing actually changed.
-        if overrides.aws_portal_announced == value then
-            return
-        end
+        -- `<portal prefix>\t<region>`, or the GitHub repo its #123 links belong
+        -- to. Overrides are per window, so with two profiles side by side the
+        -- last announcement wins; the tmux pane-focus-in hook re-announces the
+        -- AWS profile so the active pane governs.
+        local vars = pane:get_user_vars()
+        vars[name] = value
+        update_hyperlink_rules(window, vars)
+    end
+end)
 
-        local prefix, region = value:match('^(.-)\t(.*)$')
-        if not prefix then
-            prefix, region = value, default_region
-        end
-        -- The value arrives from whatever wrote to this tty, and becomes the
-        -- start of every AWS link, so only take an obvious portal URL.
-        if not prefix:match('^https://') then
-            prefix = nil
-        end
-
-        overrides.aws_portal_announced = value
-        overrides.hyperlink_rules = all_rules(prefix, region ~= '' and region or default_region)
-        window:set_config_overrides(overrides)
+-- Per-window AWS and GitHub rules override the base list. Refresh them after a
+-- config edit so a hot reload cannot leave an older copy of the static rules in
+-- place.
+wezterm.on("window-config-reloaded", function(window, pane)
+    local overrides = window:get_config_overrides() or {}
+    if overrides.hyperlink_rules then
+        update_hyperlink_rules(window, pane:get_user_vars())
     end
 end)
 
