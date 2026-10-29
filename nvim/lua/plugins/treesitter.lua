@@ -1,98 +1,79 @@
 return {
     -- Highlight, edit, and navigate code
     'nvim-treesitter/nvim-treesitter',
-    branch = 'master',
-    dependencies = {
-        { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'master' },
-    },
+    branch = 'main',
+    lazy = false,
     build = ':TSUpdate',
-    event = "VeryLazy",
+    dependencies = {
+        { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'main' },
+    },
     config = function ()
+        require('nvim-treesitter').setup()
 
-        vim.api.nvim_create_autocmd("FileType", {
-            pattern = "rust",
-            callback = function()
-                if not vim.b.ts_highlight then
-                    vim.cmd("TSBufEnable highlight")
+        -- Add languages to be installed here that you want installed for treesitter
+        require('nvim-treesitter').install({
+            'c', 'cpp', 'c_sharp', 'go', 'python', 'rust', 'lua', 'tsx', 'javascript', 'typescript',
+            'vimdoc', 'vim', 'bash', 'css', 'groovy', 'markdown', 'markdown_inline',
+        })
+
+        -- Enable highlighting, indentation and folding per-buffer via core Neovim
+        -- treesitter (the 'main' branch no longer configures this itself, see
+        -- `:h treesitter-highlight`, `:h treesitter-indent`, `:h treesitter-folds`)
+        vim.api.nvim_create_autocmd('FileType', {
+            group = vim.api.nvim_create_augroup('treesitter_attach', { clear = true }),
+            callback = function(args)
+                if pcall(vim.treesitter.start) then
+                    vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
                 end
             end,
         })
-        -- Defer Treesitter setup after first render to improve startup time of 'nvim {filename}'
-        vim.defer_fn(function()
-            -- See `:help nvim-treesitter`
-            require('nvim-treesitter.configs').setup({
-                -- Add languages to be installed here that you want installed for treesitter
-                ensure_installed = { 'c', 'cpp', 'c_sharp', 'go', 'python', 'rust', 'lua', 'tsx', 'javascript', 'typescript', 'vimdoc', 'vim', 'bash', "tsx", "css", "groovy" },
 
-                autotag = {
-                    enable = true,
-                },
-                fold = {
-                    enable = true,
-                },
-                -- Autoinstall languages that are not installed. Defaults to false (but you can change for yourself!)
-                auto_install = false,
+        require('nvim-treesitter-textobjects').setup({
+            select = {
+                lookahead = true, -- Automatically jump forward to textobj, similar to targets.vim
+            },
+            move = {
+                set_jumps = true, -- whether to set jumps in the jumplist
+            },
+        })
 
-                highlight = { enable = true },
-                indent = { enable = true },
-                incremental_selection = {
-                    enable = true,
-                    keymaps = {
-                        init_selection = '<c-space>',
-                        node_incremental = '<c-space>',
-                        scope_incremental = '<c-s>',
-                        node_decremental = '<M-space>',
-                    },
-                },
-                textobjects = {
-                    select = {
-                        enable = true,
-                        lookahead = true, -- Automatically jump forward to textobj, similar to targets.vim
-                        keymaps = {
-                            -- You can use the capture groups defined in textobjects.scm
-                            ['aa'] = '@parameter.outer',
-                            ['ia'] = '@parameter.inner',
-                            ['af'] = '@function.outer',
-                            ['if'] = '@function.inner',
-                            ['ac'] = '@class.outer',
-                            ['ic'] = '@class.inner',
-                        },
-                    },
-                    move = {
-                        enable = true,
-                        set_jumps = true, -- whether to set jumps in the jumplist
-                        goto_next_start = {
-                            [']m'] = '@function.outer',
-                            [']]'] = '@class.outer',
-                        },
-                        goto_next_end = {
-                            [']M'] = '@function.outer',
-                            [']['] = '@class.outer',
-                        },
-                        goto_previous_start = {
-                            ['[m'] = '@function.outer',
-                            ['[['] = '@class.outer',
-                        },
-                        goto_previous_end = {
-                            ['[M'] = '@function.outer',
-                            ['[]'] = '@class.outer',
-                        },
-                    },
-                    swap = {
-                        enable = true,
-                        swap_next = {
-                            ['<leader>p'] = '@parameter.inner',
-                        },
-                        swap_previous = {
-                            ['<leader>P'] = '@parameter.inner',
-                        },
-                    },
-                },
-            })
-        end, 0)
+        local function select_textobject(query_string)
+            return function()
+                require('nvim-treesitter-textobjects.select').select_textobject(query_string, 'textobjects')
+            end
+        end
+        local function move(method, query_string)
+            return function()
+                require('nvim-treesitter-textobjects.move')[method](query_string, 'textobjects')
+            end
+        end
 
-        vim.opt.foldmethod = "expr"
-        vim.opt.foldexpr = "nvim_treesitter#foldexpr()"
+        -- You can use the capture groups defined in textobjects.scm
+        vim.keymap.set({ 'x', 'o' }, 'aa', select_textobject('@parameter.outer'))
+        vim.keymap.set({ 'x', 'o' }, 'ia', select_textobject('@parameter.inner'))
+        vim.keymap.set({ 'x', 'o' }, 'af', select_textobject('@function.outer'))
+        vim.keymap.set({ 'x', 'o' }, 'if', select_textobject('@function.inner'))
+        vim.keymap.set({ 'x', 'o' }, 'ac', select_textobject('@class.outer'))
+        vim.keymap.set({ 'x', 'o' }, 'ic', select_textobject('@class.inner'))
+
+        vim.keymap.set({ 'n', 'x', 'o' }, ']m', move('goto_next_start', '@function.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, ']]', move('goto_next_start', '@class.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, ']M', move('goto_next_end', '@function.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, '][', move('goto_next_end', '@class.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, '[m', move('goto_previous_start', '@function.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, '[[', move('goto_previous_start', '@class.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, '[M', move('goto_previous_end', '@function.outer'))
+        vim.keymap.set({ 'n', 'x', 'o' }, '[]', move('goto_previous_end', '@class.outer'))
+
+        vim.keymap.set('n', '<leader>p', function()
+            require('nvim-treesitter-textobjects.swap').swap_next('@parameter.inner')
+        end)
+        vim.keymap.set('n', '<leader>P', function()
+            require('nvim-treesitter-textobjects.swap').swap_previous('@parameter.inner')
+        end)
+
+        vim.opt.foldmethod = 'expr'
+        vim.opt.foldexpr = 'v:lua.vim.treesitter.foldexpr()'
         vim.opt.foldenable = false
         -- Diagnostic keymaps
         vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, { desc = 'Go to previous diagnostic message' })
@@ -100,4 +81,3 @@ return {
         vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, { desc = 'Open floating diagnostic message' })
     end
 }
-

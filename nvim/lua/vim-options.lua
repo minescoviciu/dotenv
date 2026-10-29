@@ -55,7 +55,7 @@ M.setup = function ()
 
     -- use treesitter for folding
     vim.wo.foldmethod = "expr"
-    vim.wo.foldexpr = "nvim_treesitter#foldexpr()"
+    vim.wo.foldexpr = "v:lua.vim.treesitter.foldexpr()"
     vim.wo.foldenable = false
 
     vim.o.winborder = 'rounded'
