@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# Claude Code Statusline - 5-line display
-# Line 1: model | permission | tokens used/total | %used | last response
-# Line 2: current: <bar> | weekly: <bar>
-# Line 3: resets time | resets datetime
-# Line 4: pwd git_branch
-# Line 5: session id
+# Claude Code Statusline - 4-line display, in the layout of the pi statusline
+# in AI/pi/extensions/statusline.ts
+# Line 1: model effort permission | tokens used/total | %used | last response
+# Line 2: pwd git_branch | session tokens in/out and cost
+# Line 3: current: <bar> reset | weekly: <bar> reset
+# Line 4: session id
 
 # ── Colors (Catppuccin Mocha) ──────────────────────────────────────
 TEXT=$'\033[38;2;205;214;244m'
@@ -37,6 +37,10 @@ model=$(echo "$input" | jq -r 'if .model | type == "object" then .model.id // .m
 permission_mode=$(echo "$input" | jq -r '.permission_mode // ""')
 current_dir=$(echo "$input" | jq -r '.workspace.current_dir // ""')
 session_id=$(echo "$input" | jq -r '.session_id // ""')
+effort=$(echo "$input" | jq -r '.effort.level // ""')
+total_in=$(echo "$input" | jq -r '.context_window.total_input_tokens // 0')
+total_out=$(echo "$input" | jq -r '.context_window.total_output_tokens // 0')
+cost=$(echo "$input" | jq -r '.cost.total_cost_usd // 0')
 ctx_size=$(echo "$input" | jq -r '.context_window.context_window_size // 0')
 used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // 0')
 
@@ -106,25 +110,28 @@ format_reset_time() {
     [[ -z "$epoch" ]] && return
 
     if [[ "$style" == "time" ]]; then
-        date -d "@$epoch" "+%H:%M %Z"
+        date -d "@$epoch" "+%H:%M"
     else
-        date -d "@$epoch" "+%b %-d, %H:%M %Z" | tr '[:upper:]' '[:lower:]'
+        date -d "@$epoch" "+%b %-d, %H:%M" | tr '[:upper:]' '[:lower:]'
     fi
 }
 
 # ══════════════════════════════════════════════════════════════════
-# BUILD LINE 1: model | permission | tokens | last response
+# BUILD LINE 1: model effort permission | tokens | last response
 # ══════════════════════════════════════════════════════════════════
 line1=""
 
 # Model
 case "$model" in
-    *opus*)   line1+="${BLUE}🔮opus${RESET}" ;;
-    *sonnet*) line1+="${BLUE}🤖sonnet${RESET}" ;;
-    *haiku*)  line1+="${BLUE}⚡haiku${RESET}" ;;
+    *opus*)   line1+="${BLUE}🔮 ${model}${RESET}" ;;
+    *sonnet*) line1+="${BLUE}🤖 ${model}${RESET}" ;;
+    *haiku*)  line1+="${BLUE}⚡ ${model}${RESET}" ;;
     "")       line1+="${BLUE}Claude${RESET}" ;;
-    *)        line1+="${BLUE}🤖${model}${RESET}" ;;
+    *)        line1+="${BLUE}🤖 ${model}${RESET}" ;;
 esac
+
+# Effort level
+[[ -n "$effort" ]] && line1+=" ${YELLOW}${effort}${RESET}"
 
 # Permission mode
 case "$permission_mode" in
@@ -150,51 +157,49 @@ if [[ -n "$session_id" && -r "/tmp/claude-last-response-${session_id}" ]]; then
 fi
 
 # ══════════════════════════════════════════════════════════════════
-# BUILD LINE 2: current bar | weekly bar
-# ══════════════════════════════════════════════════════════════════
-line2=""
-if [[ -n "$five_hour_pct" || -n "$seven_day_pct" ]]; then
-    line2+="${TEXT}current:${RESET} $(progress_bar "${five_hour_pct:-0}")"
-    line2+="${SEP}${TEXT}weekly:${RESET} $(progress_bar "${seven_day_pct:-0}")"
-else
-    line2+="${DIM}usage: unavailable${RESET}"
-fi
-
-# ══════════════════════════════════════════════════════════════════
-# BUILD LINE 3: resets
-# ══════════════════════════════════════════════════════════════════
-line3=""
-
-if [[ -n "$five_hour_reset" ]]; then
-    line3+="${TEXT}resets${RESET} ${LAVENDER}$(format_reset_time "$five_hour_reset" time)${RESET}"
-    line3+="${SEP}${TEXT}resets${RESET} ${LAVENDER}$(format_reset_time "$seven_day_reset" datetime)${RESET}"
-fi
-
-# ══════════════════════════════════════════════════════════════════
-# BUILD LINE 4: pwd | git branch
+# BUILD LINE 2: pwd git branch | session tokens and cost
 # ══════════════════════════════════════════════════════════════════
 # PWD (replace $HOME with ~)
 dir="${current_dir/#$HOME/\~}"
-line4="${TEAL}${dir}${RESET}"
+line2="${TEAL}${dir}${RESET}"
 
 # Git branch
 if cd "$current_dir" 2>/dev/null; then
     branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
     if [[ -n "$branch" ]]; then
         [[ "$branch" == "HEAD" ]] && branch="detached*"
-        line4+="${MAUVE}  ${branch}${RESET}"
+        line2+="${MAUVE}  ${branch}${RESET}"
     fi
 fi
 
+# Session tokens in/out and cost
+if (( total_in > 0 || total_out > 0 )); then
+    line2+="${SEP}${DIM}↑$(format_tokens $total_in) ↓$(format_tokens $total_out)"
+    line2+=" \$$(printf "%.3f" "$cost")${RESET}"
+fi
+
 # ══════════════════════════════════════════════════════════════════
-# BUILD LINE 5: session id
+# BUILD LINE 3: current bar reset | weekly bar reset
 # ══════════════════════════════════════════════════════════════════
-line5="${DIM}session${RESET} ${MAUVE}${session_id:-unknown}${RESET}"
+line3=""
+if [[ -n "$five_hour_pct" || -n "$seven_day_pct" ]]; then
+    line3+="${TEXT}current:${RESET} $(progress_bar "${five_hour_pct:-0}")"
+    [[ -n "$five_hour_reset" ]] && line3+=" ${LAVENDER}$(format_reset_time "$five_hour_reset" time)${RESET}"
+    line3+="${SEP}${TEXT}weekly:${RESET} $(progress_bar "${seven_day_pct:-0}")"
+    [[ -n "$seven_day_reset" ]] && line3+=" ${LAVENDER}$(format_reset_time "$seven_day_reset" datetime)${RESET}"
+else
+    line3+="${DIM}usage: unavailable${RESET}"
+fi
+
+# ══════════════════════════════════════════════════════════════════
+# BUILD LINE 4: session id
+# ══════════════════════════════════════════════════════════════════
+line4="${DIM}session${RESET} ${MAUVE}${session_id:-unknown}${RESET}"
 
 # ── Output ─────────────────────────────────────────────────────────
 # Skip empty lines so a missing block leaves no blank row.
 out=""
-for line in "$line1" "$line2" "$line3" "$line4" "$line5"; do
+for line in "$line1" "$line2" "$line3" "$line4"; do
     [[ -z "$line" ]] && continue
     [[ -n "$out" ]] && out+=$'\n'
     out+="$line"
