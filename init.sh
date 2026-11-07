@@ -50,6 +50,8 @@ link "$CWD/nvim"                    ~/.config/nvim                    "nvim conf
 link "$CWD/tmux.conf"               ~/.tmux.conf                      "tmux config"
 link "$CWD/gitconfig"               ~/.gitconfig                      "git config"
 link "$CWD/wezterm"                 ~/.config/wezterm                 "wezterm config"
+link "$CWD/rex/init.lua"            ~/.config/rex/init.lua            "rex config"
+link "$CWD/rex/watch-tabs.lua"      ~/.config/rex/watch-tabs.lua      "rex tab listener"
 link "$CWD/scripts"                 ~/.config/scripts                 "scripts"
 link "$CWD/lazygit.yaml"            ~/.config/lazygit/config.yml      "lazygit config"
 # Optional overlay, layered on top by scripts/lazygit.sh. Only some machines
