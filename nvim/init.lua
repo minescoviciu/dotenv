@@ -118,6 +118,7 @@ if vim.g.vscode then
   require('vscode-options').setup()
 else
   require('lsp').setup()
+  require('unity').setup()
 end
 
 -- The line beneath this is called `modeline`. See `:help modeline`

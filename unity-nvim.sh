@@ -1,21 +1,14 @@
 #!/bin/bash
 
-set -x
-exec > /tmp/test 2>&1
-# $(ProjectPath) $(File) $(Line) $(Column)
-PROJECT="$1"
-FILE="$2"
-CMD="<ESC>:call cursor($3,$4)<CR>"
-NVIM="/opt/homebrew/bin/nvim"
+set -euo pipefail
 
-function open_file(){
-    SOCKET="/tmp/unity-nvim-server"
-    if [ -e $SOCKET ]; then
-        $NVIM --server $SOCKET --remote $FILE 
-        $NVIM --server $SOCKET --remote-send "$CMD"
-    else
-        $NVIM --listen $SOCKET  $PROJECT
-    fi
-}
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+nvim_bin=/opt/homebrew/bin/nvim
+if [[ ! -x "$nvim_bin" ]]; then
+    nvim_bin=$(command -v nvim)
+fi
 
-open_file
+# Unity arguments: $(ProjectPath) $(File) $(Line) $(Column)
+# Run only an RPC client. Never start an editor or load the user's config here.
+exec "$nvim_bin" --headless -u NONE -i NONE -n -l \
+    "$script_dir/nvim/lua/unity-client.lua" "$@"
