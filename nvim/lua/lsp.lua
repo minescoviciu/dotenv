@@ -15,6 +15,7 @@ function M.setup()
         'rust_analyzer',
         'ts_ls',
         'biome',
+        'roslyn',
     }
     vim.lsp.enable(servers)
     
