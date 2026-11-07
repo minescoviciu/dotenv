@@ -22,10 +22,20 @@ ARROW=$'\uf061'
 START_PROMPT="\033]133;A\007"
 STOP_PROMPT="\033]133;B\007"
 
+update_git_info() {
+    local git_info
+    git_info=$(git rev-parse --absolute-git-dir --show-toplevel 2>/dev/null) || :
+    prompt_git_dir=${git_info%%$'\n'*}
+    prompt_git_root=""
+    if [[ "$git_info" == *$'\n'* ]]; then
+        prompt_git_root=${git_info#*$'\n'}
+    fi
+}
+
 find_git_branch() {
   # Based on: http://stackoverflow.com/a/13003854/170413
   local branch
-  if branch=$(git rev-parse --abbrev-ref HEAD 2> /dev/null); then
+  if [[ -n "$prompt_git_dir" ]] && branch=$(git rev-parse --abbrev-ref HEAD 2> /dev/null); then
     if [[ "$branch" == "HEAD" ]]; then
       branch='detached*'
     fi
@@ -36,7 +46,10 @@ find_git_branch() {
 }
 
 find_git_dirty() {
-  local status=$(git status --porcelain 2> /dev/null)
+  local status=""
+  if [[ -n "$prompt_git_root" ]]; then
+    status=$(git status --porcelain 2> /dev/null)
+  fi
   if [[ "$status" != "" ]]; then
     git_dirty=$'\uf192'
   else
@@ -45,7 +58,7 @@ find_git_dirty() {
 }
 
 git_operation_status() {
-    local git_dir="$(git rev-parse --git-dir 2>/dev/null)"
+    local git_dir="$prompt_git_dir"
     git_state=""
     
     if [ -d "$git_dir" ]; then
@@ -85,12 +98,18 @@ git_operation_status() {
 }
 
 check_disk_space() {
-    # Get the filesystem information for current directory
-    local df_output=$(df -Pk . | awk 'NR==2 {print}')
-    # Extract usage percentage (Capacity column)
-    local capacity=$(echo "$df_output" | awk '{print $5}')
-    # Default threshold is 90% if DISK_THRESHOLD is not set
+    # Refresh once a minute, or when the directory or threshold changes.
     local threshold=${DISK_THRESHOLD:-80}
+    if [[ -n "${__prompt_disk_checked_at+x}" &&
+          "$PWD" == "$__prompt_disk_pwd" &&
+          "$threshold" == "$__prompt_disk_threshold" ]] &&
+       (( SECONDS - __prompt_disk_checked_at < 60 )); then
+        return
+    fi
+    local capacity=$(df -Pk . | awk 'NR==2 {print $5}')
+    __prompt_disk_checked_at=$SECONDS
+    __prompt_disk_pwd=$PWD
+    __prompt_disk_threshold=$threshold
     disk_full=''
     # Check if capacity is a number with % (valid filesystem)
     if [[ "$capacity" =~ ^[0-9]+%$ ]]; then
@@ -104,27 +123,27 @@ check_disk_space() {
 
 format_pwd() {
     local dir="$PWD"
-    
-    # Check if we're in a git repository
-    if git rev-parse --is-inside-work-tree &>/dev/null; then
-        local git_base_dir=$(git rev-parse --show-toplevel)
-        local repo_name=$(basename "$git_base_dir")
-        
-        # Replace git path with repo name
-        if [[ "$dir" == "$git_base_dir"* ]]; then
-            dir="${repo_name}${dir#$git_base_dir}"
-        fi
+
+    if [[ -n "$prompt_git_root" &&
+          ( "$dir" == "$prompt_git_root" || "$dir" == "$prompt_git_root/"* ) ]]; then
+        local repo_name=${prompt_git_root##*/}
+        dir="${repo_name}${dir#$prompt_git_root}"
     fi
 
     # Replace home directory with ~
-    local home_dir="$HOME"
-    if [[ "$dir" == "$home_dir"* ]]; then
-        dir="~${dir#$home_dir}"
+    if [[ "$dir" == "$HOME" || "$dir" == "$HOME/"* ]]; then
+        dir="~${dir#$HOME}"
     fi
     
-    # Add [^/]* to sef for extra directories
-    if [[ $(echo "$dir" | grep -o '/' | wc -l) -gt 4 ]]; then
-        dir=$(echo "$dir" | sed 's|.*/\([^/]*/[^/]*/[^/]*/[^/]*\)$|.../\1|')
+    # Keep the last four components of long paths without spawning commands.
+    local slashes=${dir//[^\/]/}
+    if (( ${#slashes} > 4 )); then
+        local parent="$dir" tail=${dir##*/} i
+        for ((i = 1; i < 4; i++)); do
+            parent=${parent%/*}
+            tail="${parent##*/}/$tail"
+        done
+        dir=".../$tail"
     fi
 
     formated_pwd="$dir"
@@ -141,7 +160,7 @@ if [[ "$TERM_PROGRAM" == "vscode" ]]; then
     # It doesn't even like to define it here...
     PS1="${host_prompt}\[${TEAL}\]\w\[${RESET}\]\[${GREEN}\]${ARROW}\[${RESET}\] "
 else
-    PROMPT_COMMAND="find_git_branch; find_git_dirty; check_disk_space; format_pwd; git_operation_status;"
+    PROMPT_COMMAND="update_git_info; find_git_branch; find_git_dirty; check_disk_space; format_pwd; git_operation_status;"
 
     # PS1="\[${FLAMINGO}\]\${git_dirty}\[${RESET}\] \[${BLUE}\]\${formated_pwd}\[${RESET}\] \[${LAVENDER}\]\${git_branch}\[${RESET}\] \[${RED}\]\${disk_full}\[${RESET}\] > "
     PS1="\[$START_PROMPT\]${host_prompt}\[${TEAL}\]\${formated_pwd}\[${RESET}\] \[${MAUVE}\]\${git_branch}\[${RESET}\]\[${YELLOW}\]\${git_state}\[${RESET}\]\[${PEACH}\]\${git_dirty}\[${RESET}\]\[${BLINK}${RED}\]\${disk_full}\[${RESET}\]\[${GREEN}\]${ARROW}\[${RESET}\]\[$STOP_PROMPT\] "
