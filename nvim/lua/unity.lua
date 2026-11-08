@@ -1,5 +1,28 @@
 local M = {}
 local project, address
+local module_path = vim.uv.fs_realpath(debug.getinfo(1, 'S').source:sub(2))
+
+local function focus_rex()
+    -- Use the editor's Rex context, not the Unity launcher's environment.
+    local session, block = vim.env.REX_SESSION, vim.env.REX_BLOCK
+    if not session or not block then return end
+    local rex = vim.fn.exepath('rex')
+    if rex == '' then
+        vim.notify('Unity opened the file, but the Rex CLI is not on Neovim\'s PATH.', vim.log.levels.WARN)
+        return
+    end
+    local script = vim.fs.normalize(vim.fs.dirname(module_path) .. '/../../rex/focus-editor.lua')
+    vim.system({ rex, '--autostart=false', '--timeout', '3s', 'do', script,
+        '-s', session, '-b', block, 'activate=' .. tostring(vim.fn.has('mac') == 1) },
+        { text = true, timeout = 10000 }, vim.schedule_wrap(function(result)
+            if result.code ~= 0 then
+                local message = result.stderr or ''
+                if message == '' then message = result.stdout or '' end
+                vim.notify('Unity opened the file, but Rex focus failed:\n'
+                    .. vim.trim(message), vim.log.levels.WARN)
+            end
+        end))
+end
 
 local function project_root(path)
     if not path or path == '' then return end
@@ -67,7 +90,10 @@ end
 function M.open(root, file, line, column)
     assert(root == project, 'This Neovim instance is no longer registered for the Unity project.')
     vim.cmd.stopinsert()
-    if not file or file == '' then return true end
+    if not file or file == '' then
+        focus_rex()
+        return true
+    end
     vim.api.nvim_cmd({ cmd = 'edit', args = { file }, magic = { file = false, bar = false } }, {})
     local buffer = vim.api.nvim_get_current_buf()
     -- Run after BufReadPost restores the last saved cursor position.
@@ -80,6 +106,7 @@ function M.open(root, file, line, column)
         vim.api.nvim_win_set_cursor(0, { row, byte })
         vim.cmd.normal({ 'zz', bang = true })
     end)
+    focus_rex()
     return true
 end
 
