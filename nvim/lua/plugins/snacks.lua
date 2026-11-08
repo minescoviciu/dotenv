@@ -63,6 +63,7 @@ return {
           tree = true,
           hidden = false,
           ignored = false,
+          exclude = { "**/*.meta" },
           follow_file = true,
           watch = false,
           git_status = true,
