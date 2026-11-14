@@ -1,5 +1,42 @@
 -- This is for running a command in a terminal buffer will remove ui after exit
 -- Snacks.terminal(cmd, opts)
+local function explorer_preview(ctx)
+  local path = Snacks.picker.util.path(ctx.item)
+  local stat = path and vim.uv.fs_stat(path)
+  if not stat or stat.type ~= "directory" then
+    return Snacks.picker.preview.file(ctx)
+  end
+
+  -- The default directory preview does not apply the explorer's exclusions.
+  local exclude = ctx.picker.opts.exclude
+  local excluded = exclude and #exclude > 0 and Snacks.picker.util.globber(exclude)
+  local entries = {}
+  for name, kind in vim.fs.dir(path) do
+    if not excluded or not excluded(path .. "/" .. name) then
+      entries[#entries + 1] = { name = name, kind = kind or Snacks.util.path_type(path .. "/" .. name) }
+    end
+  end
+  table.sort(entries, function(a, b)
+    if a.kind ~= b.kind then return a.kind == "directory" end
+    return a.name < b.name
+  end)
+
+  ctx.preview:reset()
+  ctx.preview:minimal()
+  ctx.preview:set_title(ctx.item.title or vim.fn.fnamemodify(path, ":t"))
+  ctx.preview:set_lines(vim.split(string.rep("\n", #entries), "\n"))
+  local namespace = vim.api.nvim_create_namespace("dotfiles.explorer.directory_preview")
+  for i, entry in ipairs(entries) do
+    local directory = entry.kind == "directory"
+    local icon, icon_hl = Snacks.util.icon(entry.name, directory and "directory" or "file", {
+      fallback = ctx.picker.opts.icons.files,
+    })
+    vim.api.nvim_buf_set_extmark(ctx.buf, namespace, i - 1, 0, {
+      virt_text = { { icon .. " ", icon_hl }, { entry.name, directory and "Directory" or nil } },
+    })
+  end
+end
+
 return {
   cond=not vim.g.vscode,
   "folke/snacks.nvim",
@@ -64,6 +101,7 @@ return {
           hidden = false,
           ignored = false,
           exclude = { "**/*.meta" },
+          preview = explorer_preview,
           follow_file = true,
           watch = false,
           git_status = true,
