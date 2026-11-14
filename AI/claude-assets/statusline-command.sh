@@ -104,15 +104,20 @@ progress_bar() {
     printf "%s%s%s%s%s %s%d%%%s" "$color" "$bar" "$DIM" "$empty_bar" "$RESET" "$color" "$pct" "$RESET"
 }
 
+# GNU date takes -d @EPOCH, BSD date on macOS takes -r EPOCH.
+format_epoch() {
+    date -d "@$1" "$2" 2>/dev/null || date -r "$1" "$2"
+}
+
 format_reset_time() {
     local epoch="$1"
     local style="$2" # "time" or "datetime"
     [[ -z "$epoch" ]] && return
 
     if [[ "$style" == "time" ]]; then
-        date -d "@$epoch" "+%H:%M"
+        format_epoch "$epoch" "+%H:%M"
     else
-        date -d "@$epoch" "+%b %-d, %H:%M" | tr '[:upper:]' '[:lower:]'
+        format_epoch "$epoch" "+%b %-d, %H:%M" | tr '[:upper:]' '[:lower:]'
     fi
 }
 
