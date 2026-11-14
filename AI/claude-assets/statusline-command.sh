@@ -165,7 +165,8 @@ fi
 # BUILD LINE 2: pwd git branch | session tokens and cost
 # ══════════════════════════════════════════════════════════════════
 # PWD (replace $HOME with ~)
-dir="${current_dir/#$HOME/\~}"
+dir=$current_dir
+[[ "$dir" == "$HOME"* ]] && dir="~${dir#"$HOME"}"
 line2="${TEAL}${dir}${RESET}"
 
 # Git branch
