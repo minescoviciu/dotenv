@@ -95,6 +95,7 @@ return {
       sources = {
         files = {
           hidden = true,
+          exclude = { "**/*.meta" },
         },
         explorer = {
           tree = true,
