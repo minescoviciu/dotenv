@@ -97,6 +97,10 @@ return {
           hidden = true,
           exclude = { "**/*.meta" },
         },
+        lsp_references = {
+          include_current = true,
+          auto_confirm = false,
+        },
         explorer = {
           tree = true,
           hidden = false,
