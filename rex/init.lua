@@ -129,3 +129,43 @@ for _, direction in ipairs({ "left", "right", "up", "down" }) do
     rex.bind("prefix/" .. direction, "pane.focus." .. direction)
 end
 rex.bind("cmd+k", "session_picker")
+
+-- The app saves whether the sidebar is collapsed as soon as it changes.
+local function sidebar_shown()
+    local result = rex.exec({
+        "/usr/bin/defaults", "read", "com.superlogical.rex", "Workspace.sidebarCollapsed",
+    })
+    return result and result.code == 0 and result.stdout:match("^%s*0") ~= nil
+end
+
+-- Step through tabs in sidebar order, crossing into the next session.
+local function sidebar_step(ctx, step)
+    if not sidebar_shown() then return end
+    local tabs, current = {}, nil
+    for _, session in ipairs(assert(rex.call("session.list")).sessions or {}) do
+        local view = assert(rex.call("session.attach", { session_id = session.session_id })).view
+        for _, window in ipairs(view.windows or {}) do
+            tabs[#tabs + 1] = { session_id = session.session_id, window_id = window.window_id }
+            if session.session_id == ctx.session_id and window.window_id == view.active_window_id then
+                current = #tabs
+            end
+        end
+    end
+    if not current then error("The current tab isn't in the sidebar.", 0) end
+    rex.client.queue("session.select", tabs[(current - 1 + step) % #tabs + 1])
+end
+
+rex.action{
+    name = "sidebar_next",
+    title = "Next Tab in Sidebar",
+    run = function(ctx) sidebar_step(ctx, 1) end,
+}
+
+rex.action{
+    name = "sidebar_previous",
+    title = "Previous Tab in Sidebar",
+    run = function(ctx) sidebar_step(ctx, -1) end,
+}
+
+rex.bind("cmd+shift+down", "sidebar_next")
+rex.bind("cmd+shift+up", "sidebar_previous")
