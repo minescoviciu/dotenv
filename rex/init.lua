@@ -124,4 +124,8 @@ rex.bind("prefix/n", "client.tab.next")
 rex.bind("prefix/p", "client.tab.previous")
 rex.bind("prefix/w", "session_picker")
 rex.bind("prefix/z", "pane.zoom")
+for _, direction in ipairs({ "left", "right", "up", "down" }) do
+    rex.bind("cmd+" .. direction, "pane.focus." .. direction)
+    rex.bind("prefix/" .. direction, "pane.focus." .. direction)
+end
 rex.bind("cmd+k", "session_picker")
