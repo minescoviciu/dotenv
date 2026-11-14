@@ -67,7 +67,8 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "$HOME/.claude/assets/statusline-command.sh"
+    "command": "$HOME/.claude/assets/statusline-command.sh",
+    "refreshInterval": 5
   },
   "enabledPlugins": {
     "pyright-lsp@claude-plugins-official": true,
