@@ -63,6 +63,18 @@ local function remember_session(ctx)
     return history
 end
 
+-- TEMPORARY DEBUG: log where each action runs. Remove after the test.
+local function dbg(name, ctx, extra)
+    pcall(function()
+        local f = io.open(cache_dir .. "/debug.log", "a")
+        local servers = pcall(rex.servers) and table.concat(rex.servers() or {}, ",") or "?"
+        f:write(string.format("%s %s host=%s server=%s session=%s client=%s origin=%s servers=[%s] %s\n",
+            os.date("%H:%M:%S"), name, os.getenv("HOSTNAME") or "?", tostring(ctx.server),
+            tostring(ctx.session_id), tostring(ctx.client_id), tostring(ctx.origin), servers, extra or ""))
+        f:close()
+    end)
+end
+
 -- Tab history lives in a file on the host that owns the session. When the Mac
 -- runs an action for a session on another server, ctx.server names that server
 -- and the Mac's own file knows nothing about the session. Ask that host.
@@ -104,6 +116,7 @@ rex.action{
     name = "last_tab",
     title = "Toggle Last-Used Tab",
     run = function(ctx)
+        dbg("last_tab", ctx)
         local previous = previous_window(ctx)
         local view = assert(rex.session.view{})
         for _, window in ipairs(view.windows or {}) do
@@ -179,6 +192,7 @@ end
 
 -- Step through tabs in sidebar order, crossing into the next session.
 local function sidebar_step(ctx, step)
+    dbg("sidebar_step", ctx)
     if not sidebar_shown() then return end
     local tabs, current = {}, nil
     for _, session in ipairs(assert(rex.call("session.list")).sessions or {}) do
@@ -192,6 +206,7 @@ local function sidebar_step(ctx, step)
     end
     if not current then error("The current tab isn't in the sidebar.", 0) end
     local target = tabs[(current - 1 + step) % #tabs + 1]
+    dbg("sidebar_target", ctx, "target=" .. target.session_id .. " tabs=" .. #tabs)
     show_window(ctx, target.session_id, target.window_id)
 end
 
@@ -209,3 +224,102 @@ rex.action{
 
 rex.bind("cmd+shift+down", "sidebar_next")
 rex.bind("cmd+shift+up", "sidebar_previous")
+
+-- TEMPORARY PROBES: find out how to move to a session on another server.
+-- Run them from a tab of a remote host: prefix, then 1 to 5. Results go to
+-- ~/.cache/rex/debug.log. Remove this block after the test.
+local function other_servers()
+    local ok, names = pcall(rex.servers)
+    return ok and names or {}
+end
+
+local function list_sessions(api, label)
+    local res, err = api.call("session.list")
+    if not res then
+        dbg("probe_list", {}, label .. " error=" .. tostring(err))
+        return {}
+    end
+    local ids = {}
+    for _, session in ipairs(res.sessions or {}) do
+        ids[#ids + 1] = session.session_id .. "(" .. tostring(session.label) .. ")"
+    end
+    dbg("probe_list", {}, label .. " sessions=" .. table.concat(ids, ","))
+    return res.sessions or {}
+end
+
+local function other_session(api, current)
+    for _, session in ipairs(list_sessions(api, "pick")) do
+        if session.session_id ~= current then return session.session_id end
+    end
+end
+
+rex.action{
+    name = "probe_dump",
+    title = "Probe 1: list the servers and their sessions",
+    run = function(ctx)
+        dbg("probe_dump", ctx)
+        list_sessions(rex, "ctx.server=" .. tostring(ctx.server))
+        for _, name in ipairs(other_servers()) do
+            local ok, api = pcall(rex.server, name)
+            if ok then
+                list_sessions(api, "server=" .. name)
+            else
+                dbg("probe_list", {}, "server=" .. name .. " error=" .. tostring(api))
+            end
+        end
+    end,
+}
+
+rex.action{
+    name = "probe_select_plain",
+    title = "Probe 2: select another session on this server (session_id only)",
+    run = function(ctx)
+        local id = other_session(rex, ctx.session_id)
+        dbg("probe_select_plain", ctx, "target=" .. tostring(id))
+        rex.client.queue("session.select", { session_id = id })
+    end,
+}
+
+rex.action{
+    name = "probe_select_server",
+    title = "Probe 3: select another session on this server (with server field)",
+    run = function(ctx)
+        local id = other_session(rex, ctx.session_id)
+        dbg("probe_select_server", ctx, "target=" .. tostring(id))
+        rex.client.queue("session.select", { session_id = id, server = ctx.server })
+    end,
+}
+
+rex.action{
+    name = "probe_select_window",
+    title = "Probe 4: select another session on this server (with window_id)",
+    run = function(ctx)
+        local id = other_session(rex, ctx.session_id)
+        local window
+        if id then
+            local attached = rex.call("session.attach", { session_id = id })
+            window = attached and attached.view and attached.view.active_window_id
+        end
+        dbg("probe_select_window", ctx, "target=" .. tostring(id) .. " window=" .. tostring(window))
+        rex.client.queue("session.select", { session_id = id, window_id = window })
+    end,
+}
+
+rex.action{
+    name = "probe_select_host",
+    title = "Probe 5: select a session on the first other server",
+    run = function(ctx)
+        local name = other_servers()[1]
+        local ok, api = pcall(rex.server, tostring(name))
+        local id = ok and api.call("session.list")
+        id = id and id.sessions and id.sessions[1] and id.sessions[1].session_id
+        dbg("probe_select_host", ctx, "server=" .. tostring(name) .. " target=" .. tostring(id))
+        rex.client.queue("session.select", { session_id = id, server = name })
+    end,
+}
+
+rex.bind("prefix/1", "probe_dump")
+rex.bind("prefix/2", "probe_select_plain")
+rex.bind("prefix/3", "probe_select_server")
+rex.bind("prefix/4", "probe_select_window")
+rex.bind("prefix/5", "probe_select_host")
