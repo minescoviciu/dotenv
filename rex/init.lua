@@ -1,7 +1,10 @@
 local config_dir = os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config"
 local cache_dir = (os.getenv("XDG_CACHE_HOME") or os.getenv("HOME") .. "/.cache") .. "/rex"
 local watcher = config_dir .. "/rex/watch-tabs.lua"
-local rex_bin = os.getenv("HOME") .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+local mac_bin = os.getenv("HOME") .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+-- The same file serves macOS and Linux hosts. A Linux host has no app bundle.
+local macos = io.open(mac_bin, "r") ~= nil
+local rex_bin = macos and mac_bin or "/usr/bin/rex"
 
 -- This Rex build ignores rex.on in init.lua. Run the event handler with rex do.
 -- https://www.superlogical.com/rex/docs/automate/lua-events#invalid-in-configuration-files
@@ -60,18 +63,52 @@ local function remember_session(ctx)
     return history
 end
 
+-- Tab history lives in a file on the host that owns the session. When the Mac
+-- runs an action for a session on another server, ctx.server names that server
+-- and the Mac's own file knows nothing about the session. Ask that host.
+rex.action{
+    name = "previous_tab",
+    title = "Previous Tab in History",
+    run = function(ctx)
+        return (read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}).previous
+    end,
+}
+
+local function previous_window(ctx)
+    if ctx.server then
+        local res, err = rex.call("client.action", {
+            action = "previous_tab", session_id = ctx.session_id,
+        })
+        if res == nil then
+            error("Cannot read the tab history on " .. ctx.server .. ": " .. tostring(err), 0)
+        end
+        return res.result
+    end
+    return (read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}).previous
+end
+
+-- session.select resolves the session on the Mac's server, so it cannot show
+-- a tab of a session on another server. Move the active window there instead.
+local function show_window(ctx, session_id, window_id)
+    if ctx.server and session_id == ctx.session_id then
+        local res, err = rex.call("session.focus_window", {
+            session_id = session_id, window_id = window_id,
+        })
+        if res == nil then error("Cannot show the tab: " .. tostring(err), 0) end
+        return
+    end
+    rex.client.queue("session.select", { session_id = session_id, window_id = window_id })
+end
+
 rex.action{
     name = "last_tab",
     title = "Toggle Last-Used Tab",
     run = function(ctx)
-        local history = read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}
+        local previous = previous_window(ctx)
         local view = assert(rex.session.view{})
         for _, window in ipairs(view.windows or {}) do
-            if window.window_id == history.previous then
-                rex.client.queue("session.select", {
-                    session_id = ctx.session_id,
-                    window_id = window.window_id,
-                })
+            if window.window_id == previous then
+                show_window(ctx, ctx.session_id, window.window_id)
                 return
             end
         end
@@ -132,6 +169,8 @@ rex.bind("cmd+k", "session_picker")
 
 -- The app saves whether the sidebar is collapsed as soon as it changes.
 local function sidebar_shown()
+    -- A Linux server cannot read the macOS app setting. Assume the sidebar shows.
+    if not macos then return true end
     local result = rex.exec({
         "/usr/bin/defaults", "read", "com.superlogical.rex", "Workspace.sidebarCollapsed",
     })
@@ -152,7 +191,8 @@ local function sidebar_step(ctx, step)
         end
     end
     if not current then error("The current tab isn't in the sidebar.", 0) end
-    rex.client.queue("session.select", tabs[(current - 1 + step) % #tabs + 1])
+    local target = tabs[(current - 1 + step) % #tabs + 1]
+    show_window(ctx, target.session_id, target.window_id)
 end
 
 rex.action{
