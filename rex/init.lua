@@ -15,6 +15,41 @@ if running and running.code == 1 then
     }))
 end
 
+-- One nav-watch.lua per server keeps nav-<label>.json up to date from that
+-- server's events. The labels come from the hosts the Mac knows.
+local nav_script = config_dir .. "/rex/nav-watch.lua"
+local host_labels = {}
+if macos then
+    local res = rex.exec({ rex_bin, "api", "call", "hosts.list" })
+    local ok, data = pcall(rex.json.decode, res and res.stdout or "")
+    for _, host in ipairs(ok and type(data) == "table" and data.hosts or {}) do
+        host_labels[#host_labels + 1] = host.label
+    end
+end
+
+-- Start the watcher of each server that has none. A watcher ends when its
+-- connection drops, so the prefix key calls this again.
+local function ensure_watchers()
+    if not macos then return end
+    local servers = { { label = "local" } }
+    for _, label in ipairs(host_labels) do servers[#servers + 1] = { label = label, host = label } end
+    for _, server in ipairs(servers) do
+        local pattern = server.host
+            and ("[r]ex -S " .. server.host .. " do .*nav-watch.lua")
+            or "[r]ex do .*nav-watch.lua"
+        local running = rex.exec({ "/usr/bin/pgrep", "-f", pattern })
+        if running and running.code == 1 then
+            local argv = { rex_bin }
+            if server.host then table.insert(argv, "-S"); table.insert(argv, server.host) end
+            for _, word in ipairs({ "do", nav_script, "label=" .. server.label }) do
+                table.insert(argv, word)
+            end
+            rex.exec.start(argv, { detach = true, stdout = false, stderr = false })
+        end
+    end
+end
+ensure_watchers()
+
 local function read(path)
     local file = io.open(path, "r")
     if not file then return {} end
@@ -67,19 +102,22 @@ end
 local function dbg(name, ctx, extra)
     pcall(function()
         local f = io.open(cache_dir .. "/debug.log", "a")
-        local servers = pcall(rex.servers) and table.concat(rex.servers() or {}, ",") or "?"
-        f:write(string.format("%s %s host=%s server=%s session=%s client=%s origin=%s servers=[%s] %s\n",
-            os.date("%H:%M:%S"), name, os.getenv("HOSTNAME") or "?", tostring(ctx.server),
-            tostring(ctx.session_id), tostring(ctx.client_id), tostring(ctx.origin), servers, extra or ""))
+        f:write(string.format("%s %s server=%s session=%s block=%s origin=%s %s\n",
+            os.date("%H:%M:%S"), name, tostring(ctx.server), tostring(ctx.session_id),
+            tostring(ctx.block_id), tostring(ctx.origin), extra or ""))
         f:close()
     end)
 end
 
--- A Lua action reaches one server through rex.call, and a queued session.select
--- only finds sessions on the server that runs the action. The rex command line
--- reaches the app and every other server, so an action uses it for those.
+-- A call to a host costs a network round trip, about 0.2 s here, which is too
+-- slow for a key press. So a key press never calls a host:
+--  * nav-watch.lua keeps the tabs of every server in a file, from its events.
+--  * A move to a tab on a host runs in the background (spawn below).
+-- A queued session.select only finds sessions on the server that runs the
+-- action, so a move to a session on another server goes through the rex
+-- command line, which asks the app directly.
 local tabs_script = config_dir .. "/rex/tabs.lua"
-local goto_script = config_dir .. "/rex/goto.lua"
+local pending_path = cache_dir .. "/nav-pending.json"
 
 local function cli(...)
     local res, err = rex.exec({ rex_bin, ... })
@@ -90,32 +128,106 @@ local function cli(...)
     return res.stdout
 end
 
--- The tabs of this server. tabs.lua gathers them from every server.
+local function spawn(...)
+    assert(rex.exec.start({ rex_bin, ... }, { detach = true, stdout = false, stderr = false }))
+end
+
+-- The tabs of this server, with the blocks of each tab.
+local function list_tabs()
+    local tabs = {}
+    for _, session in ipairs(assert(rex.call("session.list")).sessions or {}) do
+        local view = assert(rex.call("session.attach", { session_id = session.session_id })).view
+        local blocks = {}
+        local listed = rex.call("session.list_blocks", { session_id = session.session_id })
+        for _, block in ipairs((listed and listed.blocks) or {}) do
+            blocks[block.window_id] = blocks[block.window_id] or {}
+            table.insert(blocks[block.window_id], block.block_id)
+        end
+        for _, window in ipairs(view.windows or {}) do
+            tabs[#tabs + 1] = {
+                session_id = session.session_id,
+                window_id = window.window_id,
+                active = window.window_id == view.active_window_id,
+                blocks = blocks[window.window_id] or {},
+            }
+        end
+    end
+    return tabs
+end
+
 rex.action{
     name = "tab_list",
     title = "List Tabs",
-    run = function()
-        local tabs = {}
-        for _, session in ipairs(assert(rex.call("session.list")).sessions or {}) do
-            local view = assert(rex.call("session.attach", { session_id = session.session_id })).view
-            for _, window in ipairs(view.windows or {}) do
-                tabs[#tabs + 1] = {
-                    session_id = session.session_id,
-                    window_id = window.window_id,
-                    active = window.window_id == view.active_window_id,
-                }
-            end
-        end
-        return tabs
-    end,
+    run = function() return list_tabs() end,
 }
 
--- Every tab on this server and on every host, local server first.
+-- The slow way to get every tab: ask each server now. Only a fallback for when
+-- nav-watch.lua is not running.
 local function all_tabs()
     return assert(rex.json.decode(cli("do", tabs_script)))
 end
 
--- Tab history lives in a file on the host that owns the session. Ask that host.
+-- The tabs and history that the watchers keep, with the moves of the last few
+-- seconds applied on top: a host takes a moment to learn about a move and the
+-- watcher a moment more. Returns the tabs and the history, or nil if no
+-- watcher has written recently.
+local function nav_view()
+    local now = os.time()
+    local tabs, history, found = {}, {}, false
+    local labels = { "local" }
+    for _, label in ipairs(host_labels) do labels[#labels + 1] = label end
+    for _, label in ipairs(labels) do
+        local state = read(cache_dir .. "/nav-" .. label .. ".json")
+        if state.tabs and now - (state.updated or 0) <= 20 then
+            found = true
+            for _, tab in ipairs(state.tabs) do
+                tab.server = label
+                tabs[#tabs + 1] = tab
+            end
+            for session_id, entry in pairs(state.history or {}) do history[session_id] = entry end
+        end
+    end
+    if not found then return nil end
+    for session_id, move in pairs(read(pending_path)) do
+        if now - move.ts < 4 then
+            history[session_id] = { current = move.window_id, previous = move.from }
+            for _, tab in ipairs(tabs) do
+                if tab.session_id == session_id then tab.active = tab.window_id == move.window_id end
+            end
+        end
+    end
+    return tabs, history
+end
+
+local function snapshot_tabs(ctx)
+    local tabs = nav_view()
+    if not tabs then return all_tabs() end
+    if ctx.server then return tabs end
+    -- The tabs of the local server are cheap to read now, so use live ones.
+    local live, merged = list_tabs(), {}
+    for _, tab in ipairs(live) do tab.server = "local"; merged[#merged + 1] = tab end
+    for _, tab in ipairs(tabs) do
+        if tab.server ~= "local" then merged[#merged + 1] = tab end
+    end
+    return merged
+end
+
+-- The tab the key was pressed in: the one with the focused block. The active
+-- window of the session is the fallback.
+local function current_index(tabs, ctx)
+    if ctx.block_id then
+        for index, tab in ipairs(tabs) do
+            for _, block_id in ipairs(tab.blocks or {}) do
+                if block_id == ctx.block_id then return index end
+            end
+        end
+    end
+    for index, tab in ipairs(tabs) do
+        if tab.session_id == ctx.session_id and tab.active then return index end
+    end
+end
+
+-- Tab history of a session on this machine comes from a file the watcher keeps.
 rex.action{
     name = "previous_tab",
     title = "Previous Tab in History",
@@ -124,35 +236,39 @@ rex.action{
     end,
 }
 
-local function previous_window(ctx)
-    if ctx.server then
-        local out = cli("-S", ctx.server, "api", "call", "-s", ctx.session_id,
-            "client.action", rex.json.encode({ action = "previous_tab" }))
-        return assert(rex.json.decode(out)).result
-    end
-    return (read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}).previous
-end
-
--- Show a tab, on any server. goto.lua selects it in the app and then makes it
--- the active window on its own server, so that server's history stays right.
--- It runs in the background: the app waits for this action to return.
+-- Show a tab, on any server.
 local function goto_tab(ctx, tab)
+    local server = tab.server or "local"
+    dbg("goto", ctx, tab.session_id .. " " .. tab.window_id .. " server=" .. server)
+    if server == "local" and not ctx.server then
+        rex.client.queue("session.select", { session_id = tab.session_id, window_id = tab.window_id })
+        return
+    end
     if not macos then
         rex.client.queue("session.select", { session_id = tab.session_id, window_id = tab.window_id })
         return
     end
-    dbg("goto", ctx, tab.session_id .. " " .. tab.window_id .. " server=" .. tostring(tab.server))
-    local file = assert(io.open(cache_dir .. "/goto.json", "w"))
-    assert(file:write(assert(rex.json.encode({
+    spawn("api", "call", "client.perform", rex.json.encode({
         client_id = ctx.client_id,
-        server = tab.server or ctx.server or "local",
-        session_id = tab.session_id,
-        window_id = tab.window_id,
-    }))))
-    assert(file:close())
-    assert(rex.exec.start({ rex_bin, "do", goto_script }, {
-        detach = true, stdout = false, stderr = false,
+        action = "session.select",
+        args = { session_id = tab.session_id, window_id = tab.window_id },
     }))
+    if server == "local" then return end
+    -- The app shows the tab, but the host still has the old active window.
+    -- A click makes the host change it, a selection from a script does not.
+    -- Tell the host, and remember the move until the snapshot shows it.
+    spawn("-S", server, "api", "call", "-s", tab.session_id, "session.focus_window",
+        rex.json.encode({ session_id = tab.session_id, window_id = tab.window_id }))
+    local from
+    for _, other in ipairs(nav_view() or {}) do
+        if other.session_id == tab.session_id and other.active then from = other.window_id end
+    end
+    local pending = read(pending_path)
+    pending[tab.session_id] = { window_id = tab.window_id, from = from, ts = os.time() }
+    local file = assert(io.open(pending_path .. ".tmp", "w"))
+    assert(file:write(assert(rex.json.encode(pending))))
+    assert(file:close())
+    assert(os.rename(pending_path .. ".tmp", pending_path))
 end
 
 rex.action{
@@ -160,11 +276,23 @@ rex.action{
     title = "Toggle Last-Used Tab",
     run = function(ctx)
         dbg("last_tab", ctx)
-        local previous = previous_window(ctx)
-        local view = assert(rex.session.view{})
-        for _, window in ipairs(view.windows or {}) do
-            if window.window_id == previous then
-                goto_tab(ctx, { server = ctx.server, session_id = ctx.session_id, window_id = previous })
+        if not ctx.server then
+            -- A session on this machine: the history file the watcher keeps.
+            local previous = (read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}).previous
+            local view = assert(rex.session.view{})
+            for _, window in ipairs(view.windows or {}) do
+                if window.window_id == previous then
+                    goto_tab(ctx, { server = "local", session_id = ctx.session_id, window_id = previous })
+                    return
+                end
+            end
+            error("No previous open tab recorded. Select another tab first.", 0)
+        end
+        local tabs, history = nav_view()
+        local entry = history and history[ctx.session_id]
+        for _, tab in ipairs(tabs or {}) do
+            if entry and tab.session_id == ctx.session_id and tab.window_id == entry.previous then
+                goto_tab(ctx, tab)
                 return
             end
         end
@@ -178,7 +306,7 @@ rex.action{
     run = function(ctx)
         local history = remember_session(ctx)
         local target
-        for _, tab in ipairs(history.previous and all_tabs() or {}) do
+        for _, tab in ipairs(history.previous and snapshot_tabs(ctx) or {}) do
             if tab.session_id == history.previous and (tab.active or not target) then
                 target = tab
             end
@@ -205,6 +333,7 @@ rex.action{
     name = "prefix",
     title = "Enter Prefix Mode",
     run = function(ctx)
+        ensure_watchers()
         remember_session(ctx)
         rex.client.queue("client.mode.enter", { name = "prefix", once = true })
     end,
@@ -239,10 +368,8 @@ end
 local function sidebar_step(ctx, step)
     dbg("sidebar_step", ctx)
     if not sidebar_shown() then return end
-    local tabs, current = all_tabs(), nil
-    for index, tab in ipairs(tabs) do
-        if tab.session_id == ctx.session_id and tab.active then current = index end
-    end
+    local tabs = snapshot_tabs(ctx)
+    local current = current_index(tabs, ctx)
     if not current then error("The current tab isn't in the sidebar.", 0) end
     goto_tab(ctx, tabs[(current - 1 + step) % #tabs + 1])
 end

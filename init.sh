@@ -53,7 +53,7 @@ link "$CWD/wezterm"                 ~/.config/wezterm                 "wezterm c
 link "$CWD/rex/init.lua"            ~/.config/rex/init.lua            "rex config"
 link "$CWD/rex/watch-tabs.lua"      ~/.config/rex/watch-tabs.lua      "rex tab listener"
 link "$CWD/rex/tabs.lua"            ~/.config/rex/tabs.lua            "rex tab list script"
-link "$CWD/rex/goto.lua"            ~/.config/rex/goto.lua            "rex goto script"
+link "$CWD/rex/nav-watch.lua"       ~/.config/rex/nav-watch.lua       "rex tab cache watcher"
 link "$CWD/scripts"                 ~/.config/scripts                 "scripts"
 link "$CWD/lazygit.yaml"            ~/.config/lazygit/config.yml      "lazygit config"
 # Optional overlay, layered on top by scripts/lazygit.sh. Only some machines
