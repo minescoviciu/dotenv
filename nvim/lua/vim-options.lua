@@ -30,8 +30,8 @@ M.setup = function ()
     vim.o.termguicolors = true
     -- Show special chars greyed out.
     vim.o.list = true
-    vim.o.listchars = 'tab:→\\,space:·'
-    vim.cmd('highlight SpecialKey ctermfg=8 guifg=#828282')
+    vim.o.listchars = 'tab:→ ,space:·'
+    vim.cmd('highlight Whitespace ctermfg=8 guifg=#313244')
     -- X Line above and below the cursorline when possible
     vim.o.scrolloff = 8
     -- Bash like command completion
