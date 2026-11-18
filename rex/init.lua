@@ -75,9 +75,47 @@ local function dbg(name, ctx, extra)
     end)
 end
 
--- Tab history lives in a file on the host that owns the session. When the Mac
--- runs an action for a session on another server, ctx.server names that server
--- and the Mac's own file knows nothing about the session. Ask that host.
+-- A Lua action reaches one server through rex.call, and a queued session.select
+-- only finds sessions on the server that runs the action. The rex command line
+-- reaches the app and every other server, so an action uses it for those.
+local tabs_script = config_dir .. "/rex/tabs.lua"
+local goto_script = config_dir .. "/rex/goto.lua"
+
+local function cli(...)
+    local res, err = rex.exec({ rex_bin, ... })
+    if not res then error("rex: " .. tostring(err), 0) end
+    if res.code ~= 0 then
+        error("rex: " .. (res.stderr ~= "" and res.stderr or res.stdout), 0)
+    end
+    return res.stdout
+end
+
+-- The tabs of this server. tabs.lua gathers them from every server.
+rex.action{
+    name = "tab_list",
+    title = "List Tabs",
+    run = function()
+        local tabs = {}
+        for _, session in ipairs(assert(rex.call("session.list")).sessions or {}) do
+            local view = assert(rex.call("session.attach", { session_id = session.session_id })).view
+            for _, window in ipairs(view.windows or {}) do
+                tabs[#tabs + 1] = {
+                    session_id = session.session_id,
+                    window_id = window.window_id,
+                    active = window.window_id == view.active_window_id,
+                }
+            end
+        end
+        return tabs
+    end,
+}
+
+-- Every tab on this server and on every host, local server first.
+local function all_tabs()
+    return assert(rex.json.decode(cli("do", tabs_script)))
+end
+
+-- Tab history lives in a file on the host that owns the session. Ask that host.
 rex.action{
     name = "previous_tab",
     title = "Previous Tab in History",
@@ -88,28 +126,33 @@ rex.action{
 
 local function previous_window(ctx)
     if ctx.server then
-        local res, err = rex.call("client.action", {
-            action = "previous_tab", session_id = ctx.session_id,
-        })
-        if res == nil then
-            error("Cannot read the tab history on " .. ctx.server .. ": " .. tostring(err), 0)
-        end
-        return res.result
+        local out = cli("-S", ctx.server, "api", "call", "-s", ctx.session_id,
+            "client.action", rex.json.encode({ action = "previous_tab" }))
+        return assert(rex.json.decode(out)).result
     end
     return (read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}).previous
 end
 
--- session.select resolves the session on the Mac's server, so it cannot show
--- a tab of a session on another server. Move the active window there instead.
-local function show_window(ctx, session_id, window_id)
-    if ctx.server and session_id == ctx.session_id then
-        local res, err = rex.call("session.focus_window", {
-            session_id = session_id, window_id = window_id,
-        })
-        if res == nil then error("Cannot show the tab: " .. tostring(err), 0) end
+-- Show a tab, on any server. goto.lua selects it in the app and then makes it
+-- the active window on its own server, so that server's history stays right.
+-- It runs in the background: the app waits for this action to return.
+local function goto_tab(ctx, tab)
+    if not macos then
+        rex.client.queue("session.select", { session_id = tab.session_id, window_id = tab.window_id })
         return
     end
-    rex.client.queue("session.select", { session_id = session_id, window_id = window_id })
+    dbg("goto", ctx, tab.session_id .. " " .. tab.window_id .. " server=" .. tostring(tab.server))
+    local file = assert(io.open(cache_dir .. "/goto.json", "w"))
+    assert(file:write(assert(rex.json.encode({
+        client_id = ctx.client_id,
+        server = tab.server or ctx.server or "local",
+        session_id = tab.session_id,
+        window_id = tab.window_id,
+    }))))
+    assert(file:close())
+    assert(rex.exec.start({ rex_bin, "do", goto_script }, {
+        detach = true, stdout = false, stderr = false,
+    }))
 end
 
 rex.action{
@@ -121,7 +164,7 @@ rex.action{
         local view = assert(rex.session.view{})
         for _, window in ipairs(view.windows or {}) do
             if window.window_id == previous then
-                show_window(ctx, ctx.session_id, window.window_id)
+                goto_tab(ctx, { server = ctx.server, session_id = ctx.session_id, window_id = previous })
                 return
             end
         end
@@ -134,16 +177,18 @@ rex.action{
     title = "Toggle Last-Used Session",
     run = function(ctx)
         local history = remember_session(ctx)
-        local sessions = assert(rex.call("session.list")).sessions
-        for _, session in ipairs(sessions or {}) do
-            if session.session_id == history.previous then
-                rex.client.queue("session.select", { session_id = session.session_id })
-                history.previous, history.current = ctx.session_id, session.session_id
-                save_session(ctx, history)
-                return
+        local target
+        for _, tab in ipairs(history.previous and all_tabs() or {}) do
+            if tab.session_id == history.previous and (tab.active or not target) then
+                target = tab
             end
         end
-        error("No previous session recorded. Switch sessions with Cmd+K first.", 0)
+        if not target then
+            error("No previous session recorded. Switch sessions with Cmd+K first.", 0)
+        end
+        history.previous, history.current = ctx.session_id, target.session_id
+        save_session(ctx, history)
+        goto_tab(ctx, target)
     end,
 }
 
@@ -190,24 +235,16 @@ local function sidebar_shown()
     return result and result.code == 0 and result.stdout:match("^%s*0") ~= nil
 end
 
--- Step through tabs in sidebar order, crossing into the next session.
+-- Step through the tabs of every host, crossing into the next session.
 local function sidebar_step(ctx, step)
     dbg("sidebar_step", ctx)
     if not sidebar_shown() then return end
-    local tabs, current = {}, nil
-    for _, session in ipairs(assert(rex.call("session.list")).sessions or {}) do
-        local view = assert(rex.call("session.attach", { session_id = session.session_id })).view
-        for _, window in ipairs(view.windows or {}) do
-            tabs[#tabs + 1] = { session_id = session.session_id, window_id = window.window_id }
-            if session.session_id == ctx.session_id and window.window_id == view.active_window_id then
-                current = #tabs
-            end
-        end
+    local tabs, current = all_tabs(), nil
+    for index, tab in ipairs(tabs) do
+        if tab.session_id == ctx.session_id and tab.active then current = index end
     end
     if not current then error("The current tab isn't in the sidebar.", 0) end
-    local target = tabs[(current - 1 + step) % #tabs + 1]
-    dbg("sidebar_target", ctx, "target=" .. target.session_id .. " tabs=" .. #tabs)
-    show_window(ctx, target.session_id, target.window_id)
+    goto_tab(ctx, tabs[(current - 1 + step) % #tabs + 1])
 end
 
 rex.action{

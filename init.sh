@@ -52,6 +52,8 @@ link "$CWD/gitconfig"               ~/.gitconfig                      "git confi
 link "$CWD/wezterm"                 ~/.config/wezterm                 "wezterm config"
 link "$CWD/rex/init.lua"            ~/.config/rex/init.lua            "rex config"
 link "$CWD/rex/watch-tabs.lua"      ~/.config/rex/watch-tabs.lua      "rex tab listener"
+link "$CWD/rex/tabs.lua"            ~/.config/rex/tabs.lua            "rex tab list script"
+link "$CWD/rex/goto.lua"            ~/.config/rex/goto.lua            "rex goto script"
 link "$CWD/scripts"                 ~/.config/scripts                 "scripts"
 link "$CWD/lazygit.yaml"            ~/.config/lazygit/config.yml      "lazygit config"
 # Optional overlay, layered on top by scripts/lazygit.sh. Only some machines
