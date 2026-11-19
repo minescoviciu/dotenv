@@ -13,6 +13,8 @@ else
 end
 
 vim.api.nvim_create_autocmd({"FileType"}, {pattern="gitcommit", command="setlocal tw=72"})
+-- soft-wrap prose at word boundaries for easier reading
+vim.api.nvim_create_autocmd({"FileType"}, {pattern="markdown", command="setlocal wrap linebreak"})
 
 -- Install package manager
 --    https://github.com/folke/lazy.nvim
