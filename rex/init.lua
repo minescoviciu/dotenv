@@ -98,17 +98,6 @@ local function remember_session(ctx)
     return history
 end
 
--- TEMPORARY DEBUG: log where each action runs. Remove after the test.
-local function dbg(name, ctx, extra)
-    pcall(function()
-        local f = io.open(cache_dir .. "/debug.log", "a")
-        f:write(string.format("%s %s server=%s session=%s block=%s origin=%s %s\n",
-            os.date("%H:%M:%S"), name, tostring(ctx.server), tostring(ctx.session_id),
-            tostring(ctx.block_id), tostring(ctx.origin), extra or ""))
-        f:close()
-    end)
-end
-
 -- A call to a host costs a network round trip, about 0.2 s here, which is too
 -- slow for a key press. So a key press never calls a host:
 --  * nav-watch.lua keeps the tabs of every server in a file, from its events.
@@ -224,7 +213,6 @@ rex.action{
 -- Show a tab, on any server.
 local function goto_tab(ctx, tab)
     local server = tab.server or "local"
-    dbg("goto", ctx, tab.session_id .. " " .. tab.window_id .. " server=" .. server)
     if server == "local" and not ctx.server then
         rex.client.queue("session.select", { session_id = tab.session_id, window_id = tab.window_id })
         return
@@ -260,7 +248,6 @@ rex.action{
     name = "last_tab",
     title = "Toggle Last-Used Tab",
     run = function(ctx)
-        dbg("last_tab", ctx)
         if not ctx.server then
             -- A session on this machine: the history file the watcher keeps.
             local previous = (read(cache_dir .. "/tab-history.json")[ctx.session_id] or {}).previous
