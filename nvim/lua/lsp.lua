@@ -16,6 +16,7 @@ function M.setup()
         'ts_ls',
         'biome',
         'roslyn',
+        'markdown_oxide',
     }
     vim.lsp.enable(servers)
     
