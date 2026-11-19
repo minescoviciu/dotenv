@@ -212,21 +212,6 @@ local function snapshot_tabs(ctx)
     return merged
 end
 
--- The tab the key was pressed in: the one with the focused block. The active
--- window of the session is the fallback.
-local function current_index(tabs, ctx)
-    if ctx.block_id then
-        for index, tab in ipairs(tabs) do
-            for _, block_id in ipairs(tab.blocks or {}) do
-                if block_id == ctx.block_id then return index end
-            end
-        end
-    end
-    for index, tab in ipairs(tabs) do
-        if tab.session_id == ctx.session_id and tab.active then return index end
-    end
-end
-
 -- Tab history of a session on this machine comes from a file the watcher keeps.
 rex.action{
     name = "previous_tab",
@@ -346,6 +331,11 @@ rex.bind("prefix/shift+l", "last_session")
 rex.bind("prefix/ctrl+a", "pane.send_key", { key = "ctrl+a" })
 rex.bind("prefix/n", "client.tab.next")
 rex.bind("prefix/p", "client.tab.previous")
+-- Next and previous tab on prefix n and N, in place of the app's shift+cmd+]
+-- and shift+cmd+[.
+rex.bind("prefix/shift+n", "client.tab.previous")
+rex.unbind("shift+cmd+]")
+rex.unbind("shift+cmd+[")
 rex.bind("prefix/w", "session_picker")
 rex.bind("prefix/z", "pane.zoom")
 for _, direction in ipairs({ "left", "right", "up", "down" }) do
@@ -353,38 +343,3 @@ for _, direction in ipairs({ "left", "right", "up", "down" }) do
     rex.bind("prefix/" .. direction, "pane.focus." .. direction)
 end
 rex.bind("cmd+k", "session_picker")
-
--- The app saves whether the sidebar is collapsed as soon as it changes.
-local function sidebar_shown()
-    -- A Linux server cannot read the macOS app setting. Assume the sidebar shows.
-    if not macos then return true end
-    local result = rex.exec({
-        "/usr/bin/defaults", "read", "com.superlogical.rex", "Workspace.sidebarCollapsed",
-    })
-    return result and result.code == 0 and result.stdout:match("^%s*0") ~= nil
-end
-
--- Step through the tabs of every host, crossing into the next session.
-local function sidebar_step(ctx, step)
-    dbg("sidebar_step", ctx)
-    if not sidebar_shown() then return end
-    local tabs = snapshot_tabs(ctx)
-    local current = current_index(tabs, ctx)
-    if not current then error("The current tab isn't in the sidebar.", 0) end
-    goto_tab(ctx, tabs[(current - 1 + step) % #tabs + 1])
-end
-
-rex.action{
-    name = "sidebar_next",
-    title = "Next Tab in Sidebar",
-    run = function(ctx) sidebar_step(ctx, 1) end,
-}
-
-rex.action{
-    name = "sidebar_previous",
-    title = "Previous Tab in Sidebar",
-    run = function(ctx) sidebar_step(ctx, -1) end,
-}
-
-rex.bind("cmd+shift+down", "sidebar_next")
-rex.bind("cmd+shift+up", "sidebar_previous")
