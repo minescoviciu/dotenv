@@ -2,6 +2,10 @@ return {
     cond=not vim.g.vscode,
     'MeanderingProgrammer/render-markdown.nvim',
     dependencies = { 'nvim-treesitter/nvim-treesitter', 'nvim-tree/nvim-web-devicons' }, -- if you prefer nvim-web-devicons
+    init = function()
+        -- center markdown at a fixed text width, with blank space on both sides
+        require('markdown-center').setup()
+    end,
     ---@module 'render-markdown'
     ---@type render.md.UserConfig
     opts = {
@@ -25,7 +29,7 @@ return {
         pipe_table = { preset = 'round' },
         quote = { icon = '▋' },
         bullet = { icons = { '•', '◦', '▪', '▫' } },
-        indent = { enabled = true, skip_heading = true },
+        indent = { enabled = true, skip_heading = true, icon = '' },
     },
     ft = { "markdown", "codecompanion"}
 }
